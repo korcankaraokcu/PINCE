@@ -1,7 +1,7 @@
 from PyQt6.QtCore import QObject, QLocale, QT_TR_NOOP
 from collections import OrderedDict
 
-language_list = OrderedDict([("en_US", "English"), ("it_IT", "Italiano"), ("zh_CN", "简体中文")])
+language_list = OrderedDict([("en_US", "English"), ("it_IT", "Italiano"), ("zh_CN", "简体中文"), ("ru_RU", "Русский")])
 
 
 def get_locale() -> str:
