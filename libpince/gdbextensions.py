@@ -242,8 +242,8 @@ class CLIOutput(gdb.Command):
             contents_send = execute_console(argument)
         except Exception as e:
             contents_send = str(e)
-        logger.debug(contents_send)
         send_to_pince(contents_send)
+        logger.debug(contents_send)
 
 
 class HandleSignals(gdb.Command):
