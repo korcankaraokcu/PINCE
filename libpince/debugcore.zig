@@ -182,14 +182,17 @@ pub const Session = struct {
         const current = self.identity();
         status = self.patch(scope, address, bytes);
         if (status != c.LP_OK) return status;
-        for (self.edits.items) |*entry| {
+        const record: Edit = .{ .identity = current, .address = address, .original = original };
+        for (self.edits.items, 1..) |*entry, next| {
             if (entry.address != address or !std.meta.eql(entry.identity, current)) continue;
             if (entry.original.len >= original.len) return c.LP_OK;
-            @memcpy(original[0..entry.original.len], entry.original);
+            var newer = std.mem.reverseIterator(self.edits.items[next..]);
+            while (newer.next()) |other| record.copyOverlap(other);
+            record.copyOverlap(entry.*);
             gpa.free(entry.original);
-            entry.original = original;
+            entry.* = record;
             break;
-        } else self.edits.appendAssumeCapacity(.{ .identity = current, .address = address, .original = original });
+        } else self.edits.appendAssumeCapacity(record);
         recorded = true;
         return c.LP_OK;
     }
@@ -1269,8 +1272,10 @@ export fn lp_restore_instruction(handle: ?*c.lp_session, address: u64) c_int {
     for (session.edits.items, 0..) |entry, index| {
         if (entry.address != address or !std.meta.eql(entry.identity, current)) continue;
         const status = session.patch("restore_instruction", address, entry.original);
-        if (status == c.LP_OK) gpa.free(session.edits.orderedRemove(index).original);
-        return status;
+        if (status != c.LP_OK) return status;
+        for (session.edits.items[index + 1 ..]) |newer| newer.copyOverlap(entry);
+        gpa.free(session.edits.orderedRemove(index).original);
+        return c.LP_OK;
     }
     return c.LP_NOT_FOUND;
 }
@@ -2342,7 +2347,19 @@ fn hexOrder(address: u64) u128 {
 }
 
 const Identity = struct { pid: u32, start_time: u64 };
-const Edit = struct { identity: ?Identity, address: u64, original: []u8 };
+// Edits can overlap. The oldest one that covers a byte has the program's own byte, a newer one has what was there before it.
+const Edit = struct {
+    identity: ?Identity,
+    address: u64,
+    original: []u8,
+
+    fn copyOverlap(self: Edit, other: Edit) void {
+        const start = @max(self.address, other.address);
+        const end = @min(self.address + self.original.len, other.address + other.original.len);
+        if (start >= end or !std.meta.eql(self.identity, other.identity)) return;
+        @memcpy(self.original[start - self.address .. end - self.address], other.original[start - other.address .. end - other.address]);
+    }
+};
 const OnHit = struct { number: u32, on_hit: u8 };
 const Chain = struct { len: usize, numbers: [4]u32 };
 const Placement = enum { hardware, software, write, read, access };
