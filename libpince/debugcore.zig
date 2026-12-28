@@ -51,7 +51,6 @@ pub const Session = struct {
     effective_bits: u8 = 0,
     open_lock: std.Io.RwLock = .init,
     memory: ?File = null,
-    memory_pid: std.atomic.Value(u32) = .init(0),
     static_ranges: []const [2]u64 = &.{},
     scanner: scancore.Scanner = .{},
     speedhacks: [2]speedhack.State = @splat(.{}),
@@ -119,6 +118,10 @@ pub const Session = struct {
         if (old != -1) {
             self.identified.store(false, .release);
             self.pid.store(0, .release);
+            self.open_lock.lockUncancelable(utils.io);
+            defer self.open_lock.unlock(utils.io);
+            if (self.memory) |memory| memory.close(utils.io);
+            self.memory = null;
         }
         self.forget();
         self.inferior_status.store(c.LP_INFERIOR_UNKNOWN, .release);
@@ -745,7 +748,6 @@ export fn lp_open_process(handle: ?*c.lp_session, pid: u32) c_int {
     std.mem.swap(?File, &session.memory, &memory);
     std.mem.swap([]const [2]u64, &session.static_ranges, &static_ranges);
     session.pid.store(pid, .release);
-    session.memory_pid.store(pid, .release);
     session.identified.store(true, .release);
     session.start_time = start_time;
     session.arch_bits = arch_bits;
@@ -1897,7 +1899,7 @@ export fn lp_dissect_code(handle: ?*c.lp_session, ranges: ?[*]const u64, range_c
             defer session.dissect_lock.unlock(utils.io);
             if (current.generation == generation) current.exists = true;
         }
-        const memory = utils.openMemory(session.memory_pid.load(.acquire)) catch break :dissect c.LP_IO_FAILED;
+        const memory = utils.openMemory(session.pid.load(.acquire)) catch break :dissect c.LP_IO_FAILED;
         defer memory.close(utils.io);
         for (regions, 1..) |region, index| {
             if (session.dissect_cancelled.load(.acquire)) break;
@@ -2132,7 +2134,7 @@ export fn lp_search_referenced_strings(handle: ?*c.lp_session, needle: ?[*:0]con
         const dissection = session.dissection(c.LP_DISSECT_STRINGS) catch |err| return abi.status(err);
         break :references scratch.allocator().dupe(Reference, dissection.references.items) catch return c.LP_OUT_OF_MEMORY;
     };
-    const memory = utils.openMemory(session.memory_pid.load(.acquire)) catch return c.LP_IO_FAILED;
+    const memory = utils.openMemory(session.pid.load(.acquire)) catch return c.LP_IO_FAILED;
     defer memory.close(utils.io);
     for (references) |reference| {
         _ = each.reset(.retain_capacity);

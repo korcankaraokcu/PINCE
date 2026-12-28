@@ -216,7 +216,7 @@ fn now(clock: u32) u64 {
 fn rebaseLinux(session: *Session, speed: Ratio) c_int {
     const state = &session.speedhacks[c.LP_SPEEDHACK_LINUX];
     var current: LinuxState = .{};
-    _ = session.read(state.address, std.mem.asBytes(&current));
+    if (session.read(state.address, std.mem.asBytes(&current)) == c.LP_NOT_ATTACHED) return c.LP_NOT_ATTACHED;
     const active: u1 = @truncate(current.active);
     const old = current.buffers[active];
     const num: u128 = if (old.num != 0) old.num else state.num;
