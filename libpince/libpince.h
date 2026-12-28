@@ -475,6 +475,10 @@ typedef enum {
 } lp_stop_reason;
 
 LP_API int lp_inferior_state(const lp_session* session);
+
+// The state of the last LP_EVENT_STATUS_CHANGED. Hits of tracked breakpoints and the steps of a trace don't change it.
+LP_API int lp_reported_state(const lp_session* session);
+
 LP_API int lp_stop_reason_of(const lp_session* session);
 
 // True while something (such as the tracer) is controlling the process. Don't touch the process until this is false.

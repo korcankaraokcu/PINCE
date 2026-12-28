@@ -116,14 +116,11 @@ class AwaitProcessExit(QThread):
             debugcore.process_exited_condition.notify_all()
 
     def run(self) -> None:
-        while not self._shutdown.is_set():
-            with debugcore.process_exited_condition:
-                if self._shutdown.is_set():
-                    break
+        with debugcore.process_exited_condition:
+            while not self._shutdown.is_set():
                 debugcore.process_exited_condition.wait()
-                if self._shutdown.is_set():
-                    break
-            self.process_exited.emit()
+                if not self._shutdown.is_set():
+                    self.process_exited.emit()
 
 
 # Checks if the inferior is running or stopped
@@ -132,13 +129,13 @@ class CheckInferiorStatus(QThread):
     process_running = pyqtSignal()
 
     def run(self) -> None:
-        while True:
-            with debugcore.status_changed_condition:
+        with debugcore.status_changed_condition:
+            while True:
                 debugcore.status_changed_condition.wait()
-            if debugcore.inferior_status == typedefs.INFERIOR_STATUS.STOPPED:
-                self.process_stopped.emit()
-            elif debugcore.inferior_status == typedefs.INFERIOR_STATUS.RUNNING:
-                self.process_running.emit()
+                if debugcore.reported_status == typedefs.INFERIOR_STATUS.STOPPED:
+                    self.process_stopped.emit()
+                elif debugcore.reported_status == typedefs.INFERIOR_STATUS.RUNNING:
+                    self.process_running.emit()
 
 
 class Hotkey:
