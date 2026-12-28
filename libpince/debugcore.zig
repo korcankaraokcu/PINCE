@@ -2712,6 +2712,8 @@ const Gdb = struct {
     prompt: std.Io.Condition = .init,
     output: ?[]const u8 = null,
     source: ?struct { pid: i64, regex: patterns.Regex } = null,
+    next_look: i96 = 0,
+    dead: bool = false,
 
     const vtable: DebugBackend.VTable = .{
         .start = start,
@@ -2755,7 +2757,7 @@ const Gdb = struct {
         .injectDll = injectDll,
     };
 
-    const Ending = error{ Eof, Closed, Timeout, Failed, OutOfMemory };
+    const Ending = error{ Eof, Closed, Exited, Timeout, Failed, OutOfMemory };
 
     const read_size = 2000;
 
@@ -4590,6 +4592,7 @@ const Gdb = struct {
         if (ending != error.Closed) session.detach();
         if (self.swapOutput(null)) |old| gpa.free(old);
         if (pid != -1) session.events.push(.{ .kind = c.LP_EVENT_PROCESS_EXITED, .pid = std.math.cast(u32, pid) orelse 0 });
+        if (ending == error.Exited) log(c.LP_LOG_INFO, "check_inferior_status", "Process terminated (PID: {d})", .{pid});
         if (ending == error.Eof) log(c.LP_LOG_ERROR, "state_observe_thread", "Lost the connection to GDB, here's the rest of its output:\n{s}", .{self.buffer.items});
         log(c.LP_LOG_INFO, "state_observe_thread", "Exiting state_observe_thread", .{});
     }
@@ -4643,6 +4646,7 @@ const Gdb = struct {
             }
             searched = self.buffer.items.len -| (needle.len - 1);
             if (self.closed.load(.acquire)) return error.Closed;
+            if (timeout_ms < 0 and self.missedExit()) return error.Exited;
             if (self.readable()) {
                 var count = self.read(read_size) catch |err| {
                     _ = self.alive();
@@ -4677,6 +4681,18 @@ const Gdb = struct {
             }
             utils.io.sleep(.fromMicroseconds(100), .awake) catch {};
         }
+    }
+
+    // Sometimes GDB only prints an error if the process gets killed while it steps or continues and never reports the exit.
+    fn missedExit(self: *Gdb) bool {
+        const time = std.Io.Clock.awake.now(utils.io).nanoseconds;
+        if (time < self.next_look) return false;
+        self.next_look = time + 500 * std.time.ns_per_ms;
+        const session = self.owner();
+        const was_dead = self.dead;
+        const pid = session.inferior_pid.load(.acquire);
+        self.dead = pid != -1 and session.inferior_status.load(.acquire) == c.LP_INFERIOR_RUNNING and !utils.hasLiveThread(@intCast(pid));
+        return self.dead and was_dead;
     }
 
     fn readable(self: *Gdb) bool {

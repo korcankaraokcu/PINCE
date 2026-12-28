@@ -310,6 +310,20 @@ pub export fn lp_process_is_valid(pid: u32) bool {
     return true;
 }
 
+pub fn hasLiveThread(pid: u32) bool {
+    var path: [64]u8 = undefined;
+    var threads = Dir.cwd().openDir(io, std.mem.print(&path, "/proc/{d}/task", .{pid}) catch unreachable, .{ .iterate = true }) catch |err| return err != error.FileNotFound;
+    defer threads.close(io);
+    var entries = threads.iterate();
+    while (entries.next(io) catch return true) |entry| {
+        const stat = readWhole(std.mem.print(&path, "/proc/{d}/task/{s}/stat", .{ pid, entry.name }) catch continue) catch |err| if (err == error.NotFound) continue else return true;
+        defer gpa.free(stat);
+        const close = std.mem.findScalarLast(u8, stat, ')') orelse continue;
+        if (close + 2 < stat.len and stat[close + 2] != 'Z' and stat[close + 2] != 'X') return true;
+    }
+    return false;
+}
+
 pub export fn lp_process_is_wine(pid: u32) bool {
     var path: [40]u8 = undefined;
     const maps = readWhole(std.mem.print(&path, "/proc/{d}/maps", .{pid}) catch unreachable) catch return false;
