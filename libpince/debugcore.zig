@@ -1184,12 +1184,10 @@ export fn lp_step_out(handle: ?*c.lp_session) c_int {
 
 export fn lp_wait_for_stop(handle: ?*c.lp_session, timeout_ms: u32) bool {
     const session: *Session = @ptrCast(@alignCast(handle orelse return false));
-    var remaining = @as(f64, @floatFromInt(timeout_ms)) / 1000;
+    const deadline = std.Io.Clock.awake.now(utils.io).nanoseconds + @as(i96, timeout_ms) * std.time.ns_per_ms;
     while (session.inferior_status.load(.acquire) == c.LP_INFERIOR_RUNNING) {
+        if (timeout_ms != 0 and std.Io.Clock.awake.now(utils.io).nanoseconds >= deadline) break;
         utils.io.sleep(.fromMicroseconds(100), .awake) catch {};
-        if (timeout_ms == 0) continue;
-        remaining -= 0.0001;
-        if (remaining < 0) break;
     }
     return session.inferior_status.load(.acquire) == c.LP_INFERIOR_STOPPED;
 }
