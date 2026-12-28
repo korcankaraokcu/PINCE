@@ -778,9 +778,6 @@ Patterns at former positions have higher priority if regex is off</source>
         <translation type="unfinished" />
     </message>
     <message>
-        <location filename="../../GUI/Widgets/SearchInstructions/Form/SearchInstructionsWidget.ui" line="0" />
-        <location filename="../../GUI/Widgets/ReferencedStrings/Form/ReferencedStringsWidget.ui" line="0" />
-        <location filename="../../GUI/Widgets/ReferencedCalls/Form/ReferencedCallsWidget.ui" line="0" />
         <location filename="../../GUI/Widgets/ExamineReferrers/Form/ExamineReferrersWidget.ui" line="0" />
         <location filename="../../GUI/Widgets/ExamineReferrers/Form/ExamineReferrersWidget.ui" line="0" />
         <source>Enter a string or a python regex</source>
@@ -901,6 +898,13 @@ Patterns at former positions have higher priority if regex is off</source>
     <message>
         <location filename="../../GUI/Widgets/ReferencedCalls/Form/ReferencedCallsWidget.ui" line="0" />
         <source>Referenced Calls</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../GUI/Widgets/SearchInstructions/Form/SearchInstructionsWidget.ui" line="0" />
+        <location filename="../../GUI/Widgets/ReferencedStrings/Form/ReferencedStringsWidget.ui" line="0" />
+        <location filename="../../GUI/Widgets/ReferencedCalls/Form/ReferencedCallsWidget.ui" line="0" />
+        <source>Enter a string or a PCRE2 regex</source>
         <translation type="unfinished" />
     </message>
     <message>

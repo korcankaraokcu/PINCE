@@ -1,0 +1,51 @@
+// Copyright (C) 2026 brkzlr <brksys@icloud.com>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// Everything except translate_c is statically linked into libpince.so, so their licenses must be compatible with GPLv3.
+// capstone is BSD-3, AsmJit and AsmTK are zlib, PCRE2 is BSD.
+.{
+    .name = .libpince,
+    .version = "0.0.0",
+    .fingerprint = 0x37c9de2538480415,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .capstone = .{
+            .url = "https://github.com/capstone-engine/capstone/archive/refs/tags/5.0.9.tar.gz",
+            .hash = "N-V-__8AAMzFSwOIl1jdbLuhRO25AzROW8N3671-iBTwANpQ",
+        },
+
+        // Always update AsmJit and AsmTK together, not every version of them works with each other.
+        // Latest AsmTK doesn't compile with the latest AsmJit since AsmJit renamed more functions after that.
+        .asmjit = .{
+            .url = "https://github.com/asmjit/asmjit/archive/c87860217e43e2a06060fcaae5b468f6a55b9963.tar.gz",
+            .hash = "N-V-__8AAMSCmgBJpQpAVqZJP6yteMjTpQlwG-twLNRZ30jz",
+        },
+        .asmtk = .{
+            .url = "https://github.com/asmjit/asmtk/archive/1261a46fabb0b353be1f52ff77b0245aa9c170f4.tar.gz",
+            .hash = "N-V-__8AAP0MAwD2kAD6whBnHrmCkuwskQjYkgw6kexnSeJa",
+        },
+
+        .pcre2 = .{
+            .url = "https://github.com/PCRE2Project/pcre2/archive/0705b4a358eca084a1e6159efa29cbf6d3aea095.tar.gz",
+            .hash = "pcre2-10.50.0-DEV-IZ6r6wFDiQD5kri_mxCp4CYEqAyZhbQzVYEKIpLKc9R3",
+        },
+
+        .translate_c = .{
+            .url = "git+https://codeberg.org/ziglang/translate-c?ref=zig-0.17.x#cfac21f3199b2b02ce3fd7db652aa456421fe4ab",
+            .hash = "translate_c-2.0.2-Q_BUWvBNBwDnyehSiuAJmdFcMYHYGA-Jc3KiYdrV2Dqx",
+        },
+    },
+    .paths = .{""},
+}

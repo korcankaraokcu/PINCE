@@ -24,7 +24,7 @@
 //!   - signature enumerates params by index (il2cpp_method_get_param) with staticness from the method flags.
 const std = @import("std");
 const rt = @import("runtime.zig");
-const Encoder = @import("msgpack.zig").Encoder;
+const Encoder = @import("msgpack").Encoder;
 const resolver = @import("resolver.zig");
 const common = @import("common.zig");
 
@@ -34,6 +34,7 @@ const cspan = common.cspan;
 const eql = common.eql;
 const typeTag = common.typeTag;
 const typeWidth = common.typeWidth;
+const emitBits = common.emitBits;
 const StructInfo = common.StructInfo;
 const structInfo = common.structInfo;
 const encodeTypeRef = common.encodeTypeRef;
@@ -165,7 +166,6 @@ pub fn load(allocator: std.mem.Allocator) !?rt.Backend {
 
     return rt.Backend{
         .ctx = api,
-        .kind = .il2cpp,
         .assembliesFn = il2cppAssemblies,
         .classesFn = il2cppClasses,
         .fieldsFn = il2cppFields,
@@ -476,7 +476,7 @@ fn il2cppSignature(ctx: *anyopaque, method_u: u64, e: *Encoder) !void {
             try e.str(cspan(pname));
         } else {
             var nb: [16]u8 = undefined;
-            try e.str(std.fmt.bufPrint(&nb, "arg{d}", .{i}) catch "arg");
+            try e.str(std.mem.print(&nb, "arg{d}", .{i}) catch "arg");
         }
         try e.str("tag");
         try e.str(tag);
@@ -546,18 +546,10 @@ fn il2cppInvoke(ctx: *anyopaque, method_u: u64, obj_u: u64, args: []const rt.Arg
                 try e.str(cspan(c));
                 if (m.free) |fr| if (c) |p| fr(@ptrCast(@constCast(p)));
             } else {
-                try e.mapHeader(2);
-                try e.str("tag");
-                try e.str("object");
-                try e.str("bits");
-                try e.uint(@intFromPtr(ret));
+                try emitBits(e, "object", @intFromPtr(ret));
             }
         } else if (eql(rtag, "object")) {
-            try e.mapHeader(2);
-            try e.str("tag");
-            try e.str("object");
-            try e.str("bits");
-            try e.uint(@intFromPtr(ret));
+            try emitBits(e, "object", @intFromPtr(ret));
         } else if (eql(rtag, "struct")) { // value type by value: unbox and ship its raw bytes
             const ub = m.object_unbox orelse return error.Unsupported;
             const si = structInfo(m, rtype);
@@ -583,11 +575,7 @@ fn il2cppInvoke(ctx: *anyopaque, method_u: u64, obj_u: u64, args: []const rt.Arg
                 const src: [*]const u8 = @ptrCast(p);
                 @memcpy(std.mem.asBytes(&bits)[0..w], src[0..w]);
             }
-            try e.mapHeader(2);
-            try e.str("tag");
-            try e.str(rtag);
-            try e.str("bits");
-            try e.uint(bits);
+            try emitBits(e, rtag, bits);
         }
     }
     try e.str("exception");

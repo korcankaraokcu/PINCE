@@ -12,13 +12,30 @@ libpince.debugcore module
    :undoc-members:
    :show-inheritance:
 
-libpince.regexes module
------------------------
+libpince.monocore module
+------------------------
 
-.. automodule:: libpince.regexes
+.. automodule:: libpince.monocore
    :members:
    :undoc-members:
    :show-inheritance:
+
+libpince.scancore module
+------------------------
+
+.. automodule:: libpince.scancore
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+libpince.speedhack module
+-------------------------
+
+.. automodule:: libpince.speedhack
+   :members:
+   :undoc-members:
+   :show-inheritance:
+   :inherited-members:
 
 libpince.typedefs module
 ------------------------

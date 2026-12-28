@@ -103,18 +103,17 @@ chmod +x AppDir/usr/bin/gdb || exit_on_failure
 # Create PINCE directory
 mkdir -p AppDir/opt/PINCE || exit_on_failure
 
-# Set LIBMEMSCAN_CPU so libmemscan builds with SSE4.2 and not AVX512 (which is the default on our GitHub runner).
+# Set LIBPINCE_TARGET so libpince builds with SSE4.2 and not AVX512 (which is the default on our GitHub runner).
 # This way users with CPUs older than 2016 (but not older than 2009) can use our AppImage.
 # Also target glibc 2.35 so the build does not inherit a newer runner host's ABI.
 cd ..
 SCRIPTDIR="$PWD"
-LIBMEMSCAN_CPU="-Dtarget=x86_64-linux-gnu.2.35 -Dcpu=x86_64_v2"
-build_libmemscan || exit_on_failure
-build_mono_collector || exit_on_failure
+LIBPINCE_TARGET="-Dtarget=x86_64-linux-gnu.2.35 -Dcpu=x86_64_v2"
+build_libpince || exit_on_failure
 compile_translations || exit_on_failure
 
 # Copy necessary PINCE folders/files to inside AppDir
-cp -r GUI i18n libpince media tr AUTHORS COPYING COPYING.CC-BY PINCE.py THANKS ci/AppDir/opt/PINCE/ || exit_on_failure
+cp -r --parents GUI i18n libpince.py libpince/libpince.so media tr AUTHORS COPYING COPYING.CC-BY PINCE.py THANKS ci/AppDir/opt/PINCE/ || exit_on_failure
 cd ci || exit_on_failure
 
 cat > AppDir/opt/PINCE/update-check.json <<\EOF || exit_on_failure

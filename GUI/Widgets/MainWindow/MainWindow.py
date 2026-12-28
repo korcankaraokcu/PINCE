@@ -23,8 +23,7 @@ from GUI.Widgets.Structures.StructureViewDialog import StructureViewDialog
 from GUI.Widgets.TrackSelector.TrackSelector import TrackSelectorDialog
 from GUI.Widgets.TrackWatchpoint.TrackWatchpoint import TrackWatchpointWidget
 from libpince import debugcore, monocore, scancore, speedhack, typedefs, utils
-from libpince.libmemscan.memscan import DataType, BytePattern
-from libpince.scancore import memscan
+from libpince.scancore import memscan, DataType, BytePattern
 from libpince.utils import logger
 from tr.tr import TranslationConstants as tr
 from typing import Any

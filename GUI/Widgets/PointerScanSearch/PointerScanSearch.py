@@ -3,7 +3,7 @@ from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QFileDialog, QPushButton,
 from GUI.Widgets.PointerScanSearch.Form.PointerScanSearchDialog import Ui_Dialog
 from GUI.Utils import guiutils, guitypedefs
 from libpince import debugcore, typedefs, utils
-from libpince.libmemscan.memscan import Libmemscan, PointerEndianness, PointerScanOptions, ScanLevel
+from libpince.scancore import Libmemscan, PointerEndianness, PointerScanOptions, ScanLevel
 from tr.tr import TranslationConstants as tr
 import os
 
@@ -96,7 +96,7 @@ class PointerScanSearchDialog(QDialog, Ui_Dialog):
         else:
             ptr_opts = PointerScanOptions(pointer_width=4 if debugcore.effective_arch == typedefs.INFERIOR_ARCH.ARCH_32 else 8)
         self.cleanup()
-        scanner = Libmemscan(os.path.join(utils.get_libpince_directory(), "libmemscan", "libmemscan.so"))
+        scanner = Libmemscan()
         try:
             scanner.set_scan_level(scan_level)
             scanner.attach(debugcore.currentpid)

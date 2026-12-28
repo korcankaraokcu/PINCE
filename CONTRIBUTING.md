@@ -9,18 +9,22 @@
 - [tr](./tr) - Contains translation constants
 - [docs](./docs) - Contains Sphinx documentation. The build files are automatically generated in the `gh-pages` branch.
 - [i18n](./i18n) - Contains translation files. `ts` files are created with Qt Linguist and [compile_ts.sh](./compile_ts.sh), `qm` files are created within the last section of [install.sh](./install.sh)
-- [mono_collector](./mono_collector) - Zig source for the collector libraries that PINCE injects into Mono/IL2CPP processes to dissect their managed runtime. Built (Linux native and WINE, x86 and x64) into `libpince/libmono_collector` by the installation script
+- [libpince/mono_collector](./libpince/mono_collector) - Zig source for the collector libraries that PINCE injects into Mono/IL2CPP processes to dissect their managed runtime. Built (Linux native and WINE, x86 and x64) by [libpince/build.zig](./libpince/build.zig) and embedded into `libpince.so`
+- [libpince.py](./libpince.py) - Python binding of libpince, used by the GUI and scripts. Contains the `debugcore`, `scancore`, `monocore`, `speedhack`, `utils`, `typedefs` and `regexes` modules
 - ### **[libpince](./libpince)**
-  - [debugcore.py](./libpince/debugcore.py) - Everything related to communicating with GDB and debugging
-  - [scancore.py](./libpince/scancore.py) - Everything related to the variable scanning backend
-  - [monocore.py](./libpince/monocore.py) - Everything related to dissecting the Mono/IL2CPP managed runtime
-  - [speedhack.py](./libpince/speedhack.py) - Everything related to speedhack functionality for Linux native and WINE/Proton processes
-  - [utils.py](./libpince/utils.py) - Contains generic utility functions such as parsing, file creation, process querying etc
-  - [typedefs.py](./libpince/typedefs.py) - Contains shared constants and data types, including the self-contained value type classes and their serialization
-  - [regexes.py](./libpince/regexes.py) - Contains regexes for parsing GDB output and other things
-  - ### **[gdb_python_scripts](./libpince/gdb_python_scripts)**
-    - [gdbextensions.py](./libpince/gdb_python_scripts/gdbextensions.py) - Contains custom GDB commands
-    - [gdbutils.py](./libpince/gdb_python_scripts/gdbutils.py) - Contains utility functions for GDB commands
+  - [libpince.h](./libpince/libpince.h) - C API of the library
+  - [libpince.zig](./libpince/libpince.zig) - Main file of the library, every file that exports a function has to be imported here
+  - [debugcore.zig](./libpince/debugcore.zig) - Everything related to communicating with GDB and debugging
+  - [scancore.zig](./libpince/scancore.zig) - Everything related to the variable scanning backend
+  - [monocore.zig](./libpince/monocore.zig) - Everything related to dissecting the Mono/IL2CPP managed runtime
+  - [speedhack.zig](./libpince/speedhack.zig) - Everything related to speedhack functionality for Linux native and WINE/Proton processes
+  - [utils.zig](./libpince/utils.zig) - Contains generic utility functions such as file creation, process querying, assembling etc
+  - [values.zig](./libpince/values.zig) - Contains the value types along with their reading, writing and parsing
+  - [patterns.zig](./libpince/patterns.zig) - Contains regexes for parsing GDB output and other things
+  - [lists.zig](./libpince/lists.zig) - Contains the list type that's used for returning multiple results
+  - [msgpack.zig](./libpince/msgpack.zig) - MessagePack encoder and decoder, used for communicating with GDB and the Mono collector
+  - [abi.zig](./libpince/abi.zig) - Contains helpers for the C API such as error codes and struct handling
+  - [gdbextensions.py](./libpince/gdbextensions.py) - Contains custom GDB commands
 
 **About GUI file structure**: All GUI logic is kept in its respective folder and the GUI folder follows this structure:
 ```
@@ -115,7 +119,7 @@ Watch out for these in particular, because they fail *silently* rather than erro
 Utilities matter too, not just syntax. Not every system ships GNU coreutils, so prefer POSIX utilities and options. For example, use `env` instead of `printenv` and avoid non-POSIX flags such as `env -0`.
 
 # Documentation
-We use Google style documentation and type hints. A good example would be `get_breakpoints_in_range` function in [debugcore.py](./libpince/debugcore.py). Root folder of libpince has 100% documentation coverage so a pull request regarding libpince has to be documented. For other places, it's enough to document the parts you think that'd be confusing to read later on. You are not obliged to document everything in other places as we are also quite lax with it
+We use Google style documentation and type hints. A good example would be `get_breakpoints_in_range` function in [libpince.py](./libpince.py). libpince.py has 100% documentation coverage so a pull request regarding libpince has to be documented. For other places, it's enough to document the parts you think that'd be confusing to read later on. You are not obliged to document everything in other places as we are also quite lax with it
 
 We use Sphinx to automatically generate html files from the docs and napoleon extension to convert Google style docs to reStructuredText. To test locally, `cd` into the [docs](./docs) directory and execute `sh install_sphinx.sh`. This will install Sphinx and its extensions within the venv. After this, You can modify [source files](./docs/source) and then build html files with `sh build_html.sh` to test your changes. To create source files for multiple modules automatically, `sphinx-apidoc` can be used. For single modules, you can edit the source files manually
 
@@ -139,7 +143,7 @@ You can skip this step if you only want to edit already existing files
 - Edit ts files in [/i18n/ts](./i18n/ts) with the linguist and then save them. After saving the files, run the [compile_ts.sh](./compile_ts.sh) script.
 This script fixes inconsistencies between Qt6 Linguist and pylupdate6, also removes line information so the git history stays cleaner
 - To test your translations, use [install.sh](./install.sh). The last part of the installation script also compiles ts files to qm files so PINCE can process them.
-When asked to recompile libmemscan, enter no
+When asked to recompile libpince, enter no
 
 Make sure that you read the comments in [tr.py](./tr/tr.py). Some of the translations have caveats that might interest you
 

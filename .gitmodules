@@ -1,4 +1,4 @@
 [submodule "libmemscan"]
-	path = libmemscan
+	path = libpince/libmemscan
 	url = https://github.com/brkzlr/libmemscan
 	ignore = dirty

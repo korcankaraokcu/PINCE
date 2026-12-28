@@ -17,9 +17,7 @@
 //! The Mono implementation lives in mono_api.zig.
 //! Each *fn writes exactly one MessagePack value (the response "data") into enc.
 const std = @import("std");
-const Encoder = @import("msgpack.zig").Encoder;
-
-pub const RuntimeKind = enum { mono, il2cpp };
+const Encoder = @import("msgpack").Encoder;
 
 /// One marshalled argument for "invoke".
 /// "tag" is the wire type tag ("i4","r4","str",…).
@@ -29,7 +27,6 @@ pub const Arg = struct { tag: []const u8, bits: u64 = 0, str: []const u8 = "" };
 
 pub const Backend = struct {
     ctx: *anyopaque,
-    kind: RuntimeKind,
 
     assembliesFn: *const fn (*anyopaque, *Encoder) anyerror!void,
     classesFn: *const fn (*anyopaque, u64, *Encoder) anyerror!void,
@@ -42,40 +39,6 @@ pub const Backend = struct {
     classInfoFn: *const fn (*anyopaque, u64, *Encoder) anyerror!void,
     typeKlassFn: *const fn (*anyopaque, u64, *Encoder) anyerror!void,
     instanceMarkerFn: *const fn (*anyopaque, u64, *Encoder) anyerror!void,
-
-    pub fn assemblies(self: *const Backend, e: *Encoder) !void {
-        return self.assembliesFn(self.ctx, e);
-    }
-    pub fn classes(self: *const Backend, image: u64, e: *Encoder) !void {
-        return self.classesFn(self.ctx, image, e);
-    }
-    pub fn fields(self: *const Backend, klass: u64, e: *Encoder) !void {
-        return self.fieldsFn(self.ctx, klass, e);
-    }
-    pub fn methods(self: *const Backend, klass: u64, e: *Encoder) !void {
-        return self.methodsFn(self.ctx, klass, e);
-    }
-    pub fn compile(self: *const Backend, method: u64, e: *Encoder) !void {
-        return self.compileFn(self.ctx, method, e);
-    }
-    pub fn staticAddr(self: *const Backend, klass: u64, field: u64, e: *Encoder) !void {
-        return self.staticAddrFn(self.ctx, klass, field, e);
-    }
-    pub fn invoke(self: *const Backend, method: u64, obj: u64, args: []const Arg, e: *Encoder) !void {
-        return self.invokeFn(self.ctx, method, obj, args, e);
-    }
-    pub fn signature(self: *const Backend, method: u64, e: *Encoder) !void {
-        return self.signatureFn(self.ctx, method, e);
-    }
-    pub fn classInfo(self: *const Backend, klass: u64, e: *Encoder) !void {
-        return self.classInfoFn(self.ctx, klass, e);
-    }
-    pub fn typeKlass(self: *const Backend, field: u64, e: *Encoder) !void {
-        return self.typeKlassFn(self.ctx, field, e);
-    }
-    pub fn instanceMarker(self: *const Backend, klass: u64, e: *Encoder) !void {
-        return self.instanceMarkerFn(self.ctx, klass, e);
-    }
 };
 
 /// We don't need fancy checking and switching because we can just try to import each backend

@@ -37,12 +37,12 @@ Read [Features](#features) part of the project to see what is done and [Roadmap]
   * **Variable Locking:** PINCE lets you freeze(constantly write a value to memory cell) variables
 - **Sessions:** Save and restore your work as a session file (**`.pct`**), including the address table, bookmarks, free-form session notes and structures. You can browse and share these tables in the community [PCT-archive](https://github.com/PINCE-org/PCT-archive)
 - **Memory View**
-  * **Assembler:** PINCE uses keystone engine to assemble code on the fly
+  * **Assembler:** PINCE uses AsmJit and AsmTK to assemble code on the fly
   * **Dissect Code:** You can dissect desired memory regions to find referenced calls, jumps and strings. Disassemble screen will automatically handle the referenced data and show you if there's a referenced address in the current disassemble view. It can be used from **`Tools -> Dissect Code`** in the MemoryView window. Using its hotkey instead in the MemoryView window automatically dissects the currently viewed region. You can separately view referenced calls and strings after the search from **`View -> Referenced Calls/Strings`**. *Note: If you decide to uncheck 'Discard invalid strings' before the search, PINCE will try to search for regular pointers as well*
   * **Bookmarking:** Bookmark menu is dynamically created when right clicked in the disassemble screen. PINCE also lets you set an unlimited number of bookmarks. List of bookmarks can also be viewed from **`View -> Bookmarks`** in the MemoryView window. Commenting on an address automatically bookmarks it
   * **Modify on the fly:** PINCE lets you modify registers on the fly. Check [GDB expressions in the Wiki page](https://github.com/korcankaraokcu/PINCE/wiki/GDB-Expressions) for additional information
-  * **Instructions Search:** You can search instructions with python regular expressions. To use this feature, click **`Tools -> Search Instructions`** in the MemoryView window
-  * **Search Functions:** Search the target's defined functions and symbols with python regular expressions and jump straight to their addresses. Click **`View -> Functions`** in the MemoryView window
+  * **Instructions Search:** You can search instructions with PCRE2 regular expressions. To use this feature, click **`Tools -> Search Instructions`** in the MemoryView window
+  * **Search Functions:** Search the target's defined functions and symbols with GDB's regular expressions and jump straight to their addresses. Click **`View -> Functions`** in the MemoryView window
   * **Memory Regions:** View the target's memory map and jump to any of its regions. Click **`View -> Memory Regions`** in the MemoryView window
   * **Restore Instructions:** Revert instructions you've assembled over back to their original bytes. Click **`View -> Restore Instructions`** in the MemoryView window
   * **Call Function:** Call a function inside the target process with a GDB expression and inspect its return value. Click **`Tools -> Call Function`** in the MemoryView window
