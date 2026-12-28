@@ -485,6 +485,16 @@ pub const Session = struct {
         self.events.push(.{ .kind = c.LP_EVENT_STATUS_CHANGED, .status = @intCast(status), .stop_reason = @bitCast(self.stop_reason.load(.acquire)) });
     }
 
+    // Hits of tracked breakpoints and the steps of a trace aren't reported because the process continues right after them.
+    // If it stays stopped, nobody knows it.
+    fn reportHidden(self: *Session) void {
+        const status = self.inferior_status.load(.acquire);
+        if (status == self.reported_status.load(.acquire) or self.driving.load(.acquire)) return;
+        self.tracking.store(false, .release);
+        if (status == c.LP_INFERIOR_STOPPED) self.stop_reason.store(c.LP_STOP_DEBUG, .release);
+        self.report(status);
+    }
+
     fn forget(self: *Session) void {
         self.allocation_lock.lockUncancelable(utils.io);
         defer self.allocation_lock.unlock(utils.io);
@@ -1099,6 +1109,7 @@ export fn lp_is_driving_inferior(handle: ?*const c.lp_session) bool {
 export fn lp_set_driving_inferior(handle: ?*c.lp_session, driving: bool) void {
     const session: *Session = @ptrCast(@alignCast(handle orelse return));
     session.driving.store(driving, .release);
+    if (driving) session.tracking.store(false, .release) else if (!session.tracking.load(.acquire)) session.reportHidden();
 }
 
 export fn lp_attach(handle: ?*c.lp_session, pid: u32) c_int {
@@ -4801,18 +4812,6 @@ const Gdb = struct {
         session.report(status);
     }
 
-    // Hits of tracked breakpoints aren't reported because their commands continue the process right away.
-    // If that doesn't happen, nobody knows that the process is stopped.
-    fn reportHidden(self: *Gdb) void {
-        const session = self.owner();
-        const status = session.inferior_status.load(.acquire);
-        if (status == session.reported_status.load(.acquire) or session.driving.load(.acquire)) return;
-        if (std.Io.Clock.awake.now(utils.io).nanoseconds - self.last_change < 500 * std.time.ns_per_ms) return;
-        session.tracking.store(false, .release);
-        if (status == c.LP_INFERIOR_STOPPED) session.stop_reason.store(c.LP_STOP_DEBUG, .release);
-        session.report(status);
-    }
-
     fn expect(self: *Gdb, needle: []const u8, timeout_ms: c_int) Ending![]const u8 {
         const deadline = std.Io.Clock.awake.now(utils.io).nanoseconds + @as(i96, timeout_ms) * std.time.ns_per_ms;
         var searched: usize = 0;
@@ -4841,7 +4840,7 @@ const Gdb = struct {
                 if (!self.readable()) return error.Eof;
                 _ = try self.read(read_size);
             } else {
-                if (timeout_ms < 0) self.reportHidden();
+                if (timeout_ms < 0 and std.Io.Clock.awake.now(utils.io).nanoseconds - self.last_change >= 500 * std.time.ns_per_ms) self.owner().reportHidden();
                 var fds = [_]std.c.pollfd{
                     .{ .fd = self.master, .events = std.c.POLL.IN, .revents = 0 },
                     .{ .fd = self.wake[0], .events = std.c.POLL.IN, .revents = 0 },
