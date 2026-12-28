@@ -180,7 +180,7 @@ pub const Session = struct {
         }
         self.edits.ensureUnusedCapacity(gpa, 1) catch return c.LP_OUT_OF_MEMORY;
         const current = self.identity();
-        status = self.patch(scope, address, bytes);
+        status = self.patch(scope, address, bytes, original);
         if (status != c.LP_OK) return status;
         const record: Edit = .{ .identity = current, .address = address, .original = original };
         for (self.edits.items, 1..) |*entry, next| {
@@ -197,23 +197,28 @@ pub const Session = struct {
         return c.LP_OK;
     }
 
-    fn patch(self: *Session, scope: [*:0]const u8, address: u64, bytes: []const u8) c_int {
+    fn patch(self: *Session, scope: [*:0]const u8, address: u64, bytes: []const u8, previous: []u8) c_int {
         defer self.events.push(.{ .kind = c.LP_EVENT_INSTRUCTIONS_CHANGED });
-        const storage = gpa.alloc(u8, bytes.len * 2) catch return c.LP_OUT_OF_MEMORY;
-        defer gpa.free(storage);
-        const previous = storage[0..bytes.len];
-        const written = storage[bytes.len..];
+        const written = gpa.alloc(u8, bytes.len) catch return c.LP_OUT_OF_MEMORY;
+        defer gpa.free(written);
         var status = self.read(address, previous);
         if (status == c.LP_NOT_ATTACHED) return status;
-        if (status == c.LP_OK) status = self.replace(address, bytes, previous, written);
+        const attached = self.inferior_pid.load(.acquire) == self.pid.load(.acquire);
+        // Software breakpoints are in the memory while the process runs.
+        // GDB writes the old bytes back when it stops, so we stop it first or our change gets overwritten.
+        const breakpoint = attached and std.mem.findScalar(u8, previous, 0xcc) != null;
+        if (status == c.LP_OK) status = if (breakpoint) c.LP_WRITE_FAILED else self.replace(address, bytes, previous, written);
         // GDB crashes if we call a function while a new WoW64 process runs its 32 bit code.
-        const callable = self.inferior_pid.load(.acquire) == self.pid.load(.acquire) and self.arch_bits == self.effective_bits;
-        if (status == c.LP_WRITE_FAILED and callable and !self.driving.load(.acquire)) {
+        const callable = attached and self.arch_bits == self.effective_bits;
+        if (status == c.LP_WRITE_FAILED and (breakpoint or callable) and !self.driving.load(.acquire)) {
             const running = self.pause();
             defer self.proceed(running);
-            const rwx = c.LP_PERM_READ | c.LP_PERM_WRITE | c.LP_PERM_EXEC;
-            if (self.inferior_status.load(.acquire) == c.LP_INFERIOR_STOPPED and lp_protect_memory(@ptrCast(self), address, bytes.len, rwx) == c.LP_OK)
+            if (self.inferior_status.load(.acquire) == c.LP_INFERIOR_STOPPED and self.read(address, previous) == c.LP_OK) {
                 status = self.replace(address, bytes, previous, written);
+                const rwx = c.LP_PERM_READ | c.LP_PERM_WRITE | c.LP_PERM_EXEC;
+                if (status != c.LP_OK and callable and lp_protect_memory(@ptrCast(self), address, bytes.len, rwx) == c.LP_OK)
+                    status = self.replace(address, bytes, previous, written);
+            }
         }
         if (status == c.LP_OK) return status;
         log(c.LP_LOG_ERROR, scope, "Failed to change the instruction at 0x{x}", .{address});
@@ -1271,7 +1276,9 @@ export fn lp_restore_instruction(handle: ?*c.lp_session, address: u64) c_int {
     const current = session.identity();
     for (session.edits.items, 0..) |entry, index| {
         if (entry.address != address or !std.meta.eql(entry.identity, current)) continue;
-        const status = session.patch("restore_instruction", address, entry.original);
+        const previous = gpa.alloc(u8, entry.original.len) catch return c.LP_OUT_OF_MEMORY;
+        defer gpa.free(previous);
+        const status = session.patch("restore_instruction", address, entry.original, previous);
         if (status != c.LP_OK) return status;
         for (session.edits.items[index + 1 ..]) |newer| newer.copyOverlap(entry);
         gpa.free(session.edits.orderedRemove(index).original);

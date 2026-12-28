@@ -560,7 +560,8 @@ typedef enum {
 
 // lp_nop_instruction and lp_modify_instruction save the original bytes. Use lp_restore_instruction to put them back.
 // If the pages aren't writable, a running process is paused for a moment to change their protection.
-// They stay writable after that. Nothing is changed if any of these fail.
+// They stay writable after that. It's also paused if there could be a software breakpoint.
+// Nothing is changed if any of these fail.
 LP_API lp_status lp_nop_instruction(lp_session* session, uint64_t address, size_t length);
 LP_API lp_status lp_modify_instruction(lp_session* session, uint64_t address, const void* data, size_t len);
 LP_API lp_status lp_restore_instruction(lp_session* session, uint64_t address);
