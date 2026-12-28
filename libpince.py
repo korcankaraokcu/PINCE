@@ -4219,13 +4219,13 @@ class Tracer:
         except Exception:
             traceback.print_exc()
         self.trace_data = (tree, root_index)
-        self.trace_status = typedefs.TRACE_STATUS.FINISHED
-        debugcore.driving_inferior = False
         if not self.stop_after_trace:
             try:
                 continue_inferior()
             except Exception as error:
                 logger.warning(f"Couldn't continue after the trace: {error}")
+        debugcore.driving_inferior = False
+        self.trace_status = typedefs.TRACE_STATUS.FINISHED
 
     def cancel_trace(self) -> None:
         """Prematurely ends the trace session, trace data will still be collected"""
