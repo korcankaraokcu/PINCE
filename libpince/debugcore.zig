@@ -4791,9 +4791,10 @@ const Gdb = struct {
         }
         const status: c_int = if ((last orelse return).len == 0) c.LP_INFERIOR_RUNNING else c.LP_INFERIOR_STOPPED;
         if (status == c.LP_INFERIOR_STOPPED) {
-            session.stop_reason.store(session.interrupt_reason.load(.acquire), .release);
             const number = if (patterns.builtin(.breakpoint_number).?.search(&match, last.?)) std.fmt.parseInt(u32, match.group(1).?, 10) catch null else null;
-            session.tracking.store(if (number) |found| session.onHit(found) != c.LP_ON_HIT_BREAK else false, .release);
+            const tracking = if (number) |found| session.onHit(found) != c.LP_ON_HIT_BREAK else false;
+            session.tracking.store(tracking, .release);
+            if (!tracking) session.stop_reason.store(session.interrupt_reason.load(.acquire), .release);
         }
         self.last_change = std.Io.Clock.awake.now(utils.io).nanoseconds;
         if (session.inferior_status.swap(status, .acq_rel) == status or session.tracking.load(.acquire) or session.driving.load(.acquire)) return;
@@ -4808,6 +4809,7 @@ const Gdb = struct {
         if (status == session.reported_status.load(.acquire) or session.driving.load(.acquire)) return;
         if (std.Io.Clock.awake.now(utils.io).nanoseconds - self.last_change < 500 * std.time.ns_per_ms) return;
         session.tracking.store(false, .release);
+        if (status == c.LP_INFERIOR_STOPPED) session.stop_reason.store(c.LP_STOP_DEBUG, .release);
         session.report(status);
     }
 
