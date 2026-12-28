@@ -2496,6 +2496,7 @@ _signatures = {
     "lp_session_effective_arch": (c_int, c_void_p, POINTER(_Arch)),
     "lp_can_attach": (c_bool, c_uint32),
     "lp_inferior_state": (c_int, c_void_p),
+    "lp_reported_state": (c_int, c_void_p),
     "lp_stop_reason_of": (c_int, c_void_p),
     "lp_is_driving_inferior": (c_bool, c_void_p),
     "lp_set_driving_inferior": (None, c_void_p, c_bool),
@@ -2677,6 +2678,12 @@ class _Debugcore(types.ModuleType):
     def inferior_status(self) -> int:
         return _lib.lp_inferior_state(_session) or -1
 
+    # An integer. Can be a member of typedefs.INFERIOR_STATUS
+    # Same as inferior_status but doesn't change for the hits of tracked breakpoints and the steps of a trace
+    @property
+    def reported_status(self) -> int:
+        return _lib.lp_reported_state(_session) or -1
+
     # An integer. PID of the current attached/created process
     @property
     def currentpid(self) -> int:
@@ -2723,7 +2730,7 @@ debugcore.breakpoints_changed = typedefs.Signal()
 debugcore.instructions_changed = typedefs.Signal()
 
 # This condition is notified whenever status of the inferior changes
-# Use the variable inferior_status to get information about inferior's status
+# Use the variable reported_status to get information about inferior's status
 # See CheckInferiorStatus class for an example
 debugcore.status_changed_condition = Condition()
 

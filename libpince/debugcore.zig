@@ -66,6 +66,7 @@ pub const Session = struct {
     ready: std.atomic.Value(bool) = .init(false),
     inferior_pid: std.atomic.Value(i64) = .init(-1),
     inferior_status: std.atomic.Value(c_int) = .init(c.LP_INFERIOR_UNKNOWN),
+    reported_status: std.atomic.Value(c_int) = .init(c.LP_INFERIOR_UNKNOWN),
     stop_reason: std.atomic.Value(c_int) = .init(c.LP_STOP_UNKNOWN),
     driving: std.atomic.Value(bool) = .init(false),
     output_mode: std.atomic.Value(u8) = .init(async_output | command_output | command_info),
@@ -131,6 +132,7 @@ pub const Session = struct {
         }
         self.forget();
         self.inferior_status.store(c.LP_INFERIOR_UNKNOWN, .release);
+        self.reported_status.store(c.LP_INFERIOR_UNKNOWN, .release);
         const killed = self.backend.vtable.close(self.backend.context);
         if (old == -1) return;
         if (killed) if (std.Thread.spawn(.{}, cleanAfterGdb, .{ self, @as(std.c.pid_t, @intCast(old)) })) |thread| thread.join() else |_| {};
@@ -1071,6 +1073,11 @@ export fn lp_session_engine_ready(handle: ?*const c.lp_session) bool {
 export fn lp_inferior_state(handle: ?*const c.lp_session) c_int {
     const session: *const Session = @ptrCast(@alignCast(handle orelse return c.LP_INFERIOR_UNKNOWN));
     return session.inferior_status.load(.acquire);
+}
+
+export fn lp_reported_state(handle: ?*const c.lp_session) c_int {
+    const session: *const Session = @ptrCast(@alignCast(handle orelse return c.LP_INFERIOR_UNKNOWN));
+    return session.reported_status.load(.acquire);
 }
 
 export fn lp_stop_reason_of(handle: ?*const c.lp_session) c_int {
@@ -4777,6 +4784,7 @@ const Gdb = struct {
             session.tracking.store(if (number) |found| session.onHit(found) != c.LP_ON_HIT_BREAK else false, .release);
         }
         if (session.inferior_status.swap(status, .acq_rel) == status or session.tracking.load(.acquire) or session.driving.load(.acquire)) return;
+        session.reported_status.store(status, .release);
         session.events.push(.{ .kind = c.LP_EVENT_STATUS_CHANGED, .status = @intCast(status), .stop_reason = @intCast(session.stop_reason.load(.acquire)) });
     }
 
