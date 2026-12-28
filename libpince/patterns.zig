@@ -109,7 +109,7 @@ pub fn builtin(pattern: Pattern) ?Regex {
     if (@atomicLoad(?*pcre.pcre2_code_8, slot, .acquire)) |code| return .{ .code = code };
 
     const text = switch (pattern) {
-        .gdb_state_observe => "^\\*(stopped.+)|^\\*(running)",
+        .gdb_state_observe => "^\\*(stopped.*)|^\\*(running)",
         .gdb_error => "\\^error",
         .hex_number => "0x[0-9a-fA-F]+",
         .thread_info => "\\*\\s+\\d+\\s+(.*)\\\\n",
