@@ -84,6 +84,7 @@ class Ui_MainWindow(object):
 "probe = read_bytes(target, len(jump_to_cave) + 15)\n"
 "stolen_size = utils.instruction_aligned_size(probe, len(jump_to_cave), debugcore.inferior_arch)\n"
 "if stolen_size == 0:\n"
+"    dealloc_cave(\"engine_code_cave\")\n"
 "    raise RuntimeError(\"Could not align stolen bytes to an instruction boundary\")\n"
 "\n"
 "# RIP-relative instructions in the stolen bytes may need manual adjustment when relocated.\n"
@@ -104,11 +105,14 @@ class Ui_MainWindow(object):
 "\n"
 "# Pad leftover stolen_size bytes with NOPs so execution resumes on a clean\n"
 "# boundary (a partial instruction left over would corrupt decoding).\n"
-"patch(jump_to_cave + b\"\\x90\" * (stolen_size - len(jump_to_cave)), target, expected=original)\n"
+"if not patch(jump_to_cave + b\"\\x90\" * (stolen_size - len(jump_to_cave)), target, expected=original):\n"
+"    dealloc_cave(\"engine_code_cave\")\n"
+"    raise RuntimeError(f\"Could not patch {target:#x}\")\n"
 "print(f\"Injected {target:#x} -> {cave:#x}, return {return_address:#x}\")\n"
 "\n"
 "[DISABLE]\n"
-"restore(target)\n"
+"if not restore(target):\n"
+"    raise RuntimeError(f\"Could not restore {target:#x}\")\n"
 "dealloc_cave(\"engine_code_cave\")\n"
 "print(f\"Restored {target:#x}\")\n"
 "")
@@ -135,12 +139,14 @@ class Ui_MainWindow(object):
 "addr = aobscan_first(\"48 8B ?? ?? ?? 89\")  # <- Make sure to change this!\n"
 "if addr is None:\n"
 "    raise RuntimeError(\"Pattern not found\")\n"
-"nop(addr, 6)\n"
+"if not nop(addr, 6):\n"
+"    raise RuntimeError(f\"Could not NOP {addr:#x}\")\n"
 "print(f\"NOPed {addr:#x}\")\n"
 "\n"
 "[DISABLE]\n"
 "# addr carries over from [ENABLE]\n"
-"restore(addr)\n"
+"if not restore(addr):\n"
+"    raise RuntimeError(f\"Could not restore {addr:#x}\")\n"
 "print(f\"Restored {addr:#x}\")")
         self.actionAOB_scan_nop.setObjectName("actionAOB_scan_nop")
         self.actionAOB_scan_patch = QtGui.QAction(parent=MainWindow)
@@ -163,12 +169,14 @@ class Ui_MainWindow(object):
 "if len(replacement) != 3:\n"
 "    raise RuntimeError(\"Replacement size must match target instruction\")\n"
 "\n"
-"patch(replacement, addr, expected=\"83 00 ff\")\n"
+"if not patch(replacement, addr, expected=\"83 00 ff\"):\n"
+"    raise RuntimeError(f\"Could not patch {addr:#x}\")\n"
 "print(f\"Patched instruction at {addr:#x}\")\n"
 "\n"
 "[DISABLE]\n"
 "# addr carries over from [ENABLE]\n"
-"restore(addr)\n"
+"if not restore(addr):\n"
+"    raise RuntimeError(f\"Could not restore {addr:#x}\")\n"
 "print(f\"Restored {addr:#x}\")")
         self.actionAOB_scan_patch.setObjectName("actionAOB_scan_patch")
         self.actionRead_write_address = QtGui.QAction(parent=MainWindow)

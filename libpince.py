@@ -3777,7 +3777,7 @@ def get_modified_instructions() -> dict:
         return {record.address: instructions.data(index).hex(" ").upper() for index, record in enumerate(records)}
 
 
-def nop_instruction(start_address: int, length: int) -> None:
+def nop_instruction(start_address: int, length: int) -> bool:
     """Writes length NOPs beginning at start_address
 
     Args:
@@ -3785,13 +3785,13 @@ def nop_instruction(start_address: int, length: int) -> None:
         length (int): how many NOPs
 
     Returns:
-        None
+        bool: True if the NOPs have been written successfully, False otherwise
     """
     status = _lib.lp_nop_instruction(_session, start_address, max(length, 0))
-    _check(status, _Status.INVALID_ARGUMENT, _Status.READ_FAILED, _Status.WRITE_FAILED)
+    return _check(status, _Status.INVALID_ARGUMENT, _Status.READ_FAILED, _Status.WRITE_FAILED) == _Status.OK
 
 
-def modify_instruction(start_address: int, array_of_bytes: str) -> None:
+def modify_instruction(start_address: int, array_of_bytes: str) -> bool:
     """Replaces an instruction's opcodes with new bytes
 
     Args:
@@ -3799,24 +3799,25 @@ def modify_instruction(start_address: int, array_of_bytes: str) -> None:
         array_of_bytes (str): String that contains the replacement bytes of the instruction
 
     Returns:
-        None
+        bool: True if the bytes have been written successfully, False otherwise
     """
     data = typedefs.ByteArrayValueType(len(array_of_bytes.split())).encode(array_of_bytes)
     if data is None:
-        return
-    _check(_lib.lp_modify_instruction(_session, start_address, data, len(data)), _Status.READ_FAILED, _Status.WRITE_FAILED)
+        return False
+    status = _lib.lp_modify_instruction(_session, start_address, data, len(data))
+    return _check(status, _Status.READ_FAILED, _Status.WRITE_FAILED) == _Status.OK
 
 
-def restore_instruction(start_address: int) -> None:
+def restore_instruction(start_address: int) -> bool:
     """Restores a modified instruction to its original opcodes
 
     Args:
         start_address (int): Self-explanatory
 
     Returns:
-        None
+        bool: True if the instruction has been restored successfully, False otherwise
     """
-    _check(_lib.lp_restore_instruction(_session, start_address), _Status.NOT_FOUND, _Status.WRITE_FAILED)
+    return _check(_lib.lp_restore_instruction(_session, start_address), _Status.NOT_FOUND, _Status.WRITE_FAILED) == _Status.OK
 
 
 def get_breakpoint_info() -> list[typedefs.tuple_breakpoint_info]:

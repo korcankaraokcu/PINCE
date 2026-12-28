@@ -137,7 +137,7 @@ class LibpinceScriptApi:
         data = self._bytes(data)
         debugcore.write_memory(self.address(address), typedefs.ByteArrayValueType(len(data)), data)
 
-    def patch(self, data: BytesLike, address: int | str, expected: BytesLike | None = None) -> None:
+    def patch(self, data: BytesLike, address: int | str, expected: BytesLike | None = None) -> bool:
         """Patch instruction bytes, optionally verifying the original bytes first.
         Can be restored using restore(address).
         """
@@ -147,17 +147,17 @@ class LibpinceScriptApi:
             original = self.read_bytes(address, len(data))
             if original != self._bytes(expected):
                 raise RuntimeError(f"Patch mismatch at {address:#x}: expected {expected}, found {original.hex(' ')}")
-        debugcore.modify_instruction(address, data.hex(" "))
+        return debugcore.modify_instruction(address, data.hex(" "))
 
-    def nop(self, address: int | str, length: int) -> None:
+    def nop(self, address: int | str, length: int) -> bool:
         """Replace length bytes at address with NOP instructions.
         Can be restored using restore(address).
         """
-        debugcore.nop_instruction(self.address(address), int(length))
+        return debugcore.nop_instruction(self.address(address), int(length))
 
-    def restore(self, address: int | str) -> None:
+    def restore(self, address: int | str) -> bool:
         """Restore bytes previously changed through nop_instruction (nop) or modify_instruction (patch)."""
-        debugcore.restore_instruction(self.address(address))
+        return debugcore.restore_instruction(self.address(address))
 
     def alloc(self, size: int, name: str | None = None) -> int:
         """Allocate writable (non-executable) memory in the inferior and return its address.

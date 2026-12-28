@@ -170,29 +170,54 @@ pub const Session = struct {
         defer if (!recorded) gpa.free(original);
         const valid = gpa.alloc(u8, bytes.len) catch return c.LP_OUT_OF_MEMORY;
         defer gpa.free(valid);
-        const status = lp_hex_dump(@ptrCast(self), address, bytes.len, original.ptr, valid.ptr);
+        self.edit_lock.lockUncancelable(utils.io);
+        defer self.edit_lock.unlock(utils.io);
+        var status = lp_hex_dump(@ptrCast(self), address, bytes.len, original.ptr, valid.ptr);
         if (status != c.LP_OK) return status;
         if (std.mem.findScalar(u8, valid, 0) != null) {
             log(c.LP_LOG_WARNING, scope, "Cannot {s} instruction at 0x{x}: unreadable bytes in original opcodes", .{ verb, address });
             return c.LP_READ_FAILED;
         }
-        {
-            self.edit_lock.lockUncancelable(utils.io);
-            defer self.edit_lock.unlock(utils.io);
-            const current = self.identity();
-            for (self.edits.items) |entry| {
-                if (entry.address == address and std.meta.eql(entry.identity, current)) break;
-            } else {
-                self.edits.append(gpa, .{ .identity = current, .address = address, .original = original }) catch return c.LP_OUT_OF_MEMORY;
-                recorded = true;
-            }
+        self.edits.ensureUnusedCapacity(gpa, 1) catch return c.LP_OUT_OF_MEMORY;
+        const current = self.identity();
+        status = self.patch(scope, address, bytes);
+        if (status != c.LP_OK) return status;
+        for (self.edits.items) |entry| {
+            if (entry.address == address and std.meta.eql(entry.identity, current)) break;
+        } else {
+            self.edits.appendAssumeCapacity(.{ .identity = current, .address = address, .original = original });
+            recorded = true;
         }
-        return self.patch(address, bytes);
+        return c.LP_OK;
     }
 
-    fn patch(self: *Session, address: u64, bytes: []const u8) c_int {
+    fn patch(self: *Session, scope: [*:0]const u8, address: u64, bytes: []const u8) c_int {
         defer self.events.push(.{ .kind = c.LP_EVENT_INSTRUCTIONS_CHANGED });
-        return self.write(address, bytes);
+        const storage = gpa.alloc(u8, bytes.len * 2) catch return c.LP_OUT_OF_MEMORY;
+        defer gpa.free(storage);
+        const previous = storage[0..bytes.len];
+        const written = storage[bytes.len..];
+        var status = self.read(address, previous);
+        if (status == c.LP_NOT_ATTACHED) return status;
+        if (status == c.LP_OK) status = self.replace(address, bytes, previous, written);
+        // GDB crashes if we call a function while a new WoW64 process runs its 32 bit code.
+        const callable = self.inferior_pid.load(.acquire) == self.pid.load(.acquire) and self.arch_bits == self.effective_bits;
+        if (status == c.LP_WRITE_FAILED and callable and !self.driving.load(.acquire)) {
+            const running = self.pause();
+            defer self.proceed(running);
+            const rwx = c.LP_PERM_READ | c.LP_PERM_WRITE | c.LP_PERM_EXEC;
+            if (self.inferior_status.load(.acquire) == c.LP_INFERIOR_STOPPED and lp_protect_memory(@ptrCast(self), address, bytes.len, rwx) == c.LP_OK)
+                status = self.replace(address, bytes, previous, written);
+        }
+        if (status == c.LP_OK) return status;
+        log(c.LP_LOG_ERROR, scope, "Failed to change the instruction at 0x{x}", .{address});
+        return c.LP_WRITE_FAILED;
+    }
+
+    fn replace(self: *Session, address: u64, bytes: []const u8, previous: []const u8, written: []u8) c_int {
+        if (self.write(address, bytes) == c.LP_OK and self.read(address, written) == c.LP_OK and std.mem.eql(u8, written, bytes)) return c.LP_OK;
+        _ = self.write(address, previous);
+        return c.LP_WRITE_FAILED;
     }
 
     fn pause(self: *Session) bool {
@@ -1245,7 +1270,7 @@ export fn lp_restore_instruction(handle: ?*c.lp_session, address: u64) c_int {
         return c.LP_NOT_FOUND;
     };
     defer gpa.free(original);
-    return session.patch(address, original);
+    return session.patch("restore_instruction", address, original);
 }
 
 export fn lp_modified_instructions(handle: ?*c.lp_session, out_list: ?*?*c.lp_list) c_int {

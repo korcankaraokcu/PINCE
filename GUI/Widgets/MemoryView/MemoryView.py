@@ -349,7 +349,8 @@ class MemoryViewWindow(QMainWindow, Ui_MainWindow_MemoryView):
         if current_address_int == 0:
             return
         array_of_bytes = self.tableWidget_Disassemble.item(selected_row, DISAS_OPCODES_COL).text()
-        debugcore.nop_instruction(current_address_int, len(array_of_bytes.split()))
+        if not debugcore.nop_instruction(current_address_int, len(array_of_bytes.split())):
+            QMessageBox.information(self, tr.ERROR, tr.CHANGE_INSTRUCTION_FAILED.format(hex(current_address_int)))
         self.refresh_disassemble_view()
 
     def toggle_breakpoint(self) -> None:

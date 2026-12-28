@@ -1,4 +1,4 @@
-from PyQt6.QtWidgets import QWidget, QTableWidgetItem, QMenu
+from PyQt6.QtWidgets import QWidget, QTableWidgetItem, QMenu, QMessageBox
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QContextMenuEvent
 from GUI.States import states
@@ -48,7 +48,8 @@ class RestoreInstructionsWidget(QWidget, Ui_Form):
             pass
 
     def restore_instruction(self, selected_address: int) -> None:
-        debugcore.restore_instruction(selected_address)
+        if not debugcore.restore_instruction(selected_address):
+            QMessageBox.information(self, tr.ERROR, tr.CHANGE_INSTRUCTION_FAILED.format(hex(selected_address)))
         self.refresh()
         self.restored.emit()
 
