@@ -69,6 +69,8 @@ pub const Session = struct {
     reported_status: std.atomic.Value(c_int) = .init(c.LP_INFERIOR_UNKNOWN),
     stop_reason: std.atomic.Value(c_int) = .init(c.LP_STOP_UNKNOWN),
     interrupt_reason: std.atomic.Value(c_int) = .init(c.LP_STOP_DEBUG),
+    interrupt_ignored: std.atomic.Value(bool) = .init(false),
+    other_stop: std.atomic.Value(bool) = .init(false),
     driving: std.atomic.Value(bool) = .init(false),
     output_mode: std.atomic.Value(u8) = .init(async_output | command_output | command_info),
     events: Events = .{},
@@ -252,6 +254,20 @@ pub const Session = struct {
         const running = self.inferior_status.load(.acquire) == c.LP_INFERIOR_RUNNING;
         if (running) _ = lp_interrupt(@ptrCast(self), c.LP_STOP_PAUSE);
         return running;
+    }
+
+    fn interruptSignal(self: *Session) error{OutOfMemory}![:0]u8 {
+        self.start_lock.lockUncancelable(utils.io);
+        defer self.start_lock.unlock(utils.io);
+        return gpa.dupeSentinel(u8, self.interrupt_signal orelse "SIGINT", 0);
+    }
+
+    fn ignoreInterrupt(self: *Session, ignored: bool) void {
+        if (self.interrupt_ignored.load(.acquire) == ignored) return;
+        const signal = self.interruptSignal() catch return;
+        defer gpa.free(signal);
+        const status = self.backend.vtable.handleSignals(self.backend.context, &.{signal.ptr}, &.{!ignored}, &.{false});
+        if (status == c.LP_OK) self.interrupt_ignored.store(ignored, .release);
     }
 
     fn proceed(self: *Session, running: bool) void {
@@ -1246,19 +1262,20 @@ pub export fn lp_interrupt(handle: ?*c.lp_session, stop_reason: c_int) c_int {
     const session: *Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
     const pid = session.inferior_pid.load(.acquire);
     if (pid == -1) return c.LP_NOT_ATTACHED;
-    const signal = signal: {
-        session.start_lock.lockUncancelable(utils.io);
-        defer session.start_lock.unlock(utils.io);
-        break :signal gpa.dupe(u8, session.interrupt_signal orelse "SIGINT") catch return c.LP_OUT_OF_MEMORY;
-    };
+    if (session.inferior_status.load(.acquire) == c.LP_INFERIOR_STOPPED and !session.tracking.load(.acquire)) {
+        session.stop_reason.store(stop_reason, .release);
+        return c.LP_OK;
+    }
+    const signal = session.interruptSignal() catch return c.LP_OUT_OF_MEMORY;
     defer gpa.free(signal);
     session.interrupt_reason.store(stop_reason, .release);
     defer session.interrupt_reason.store(c.LP_STOP_DEBUG, .release);
+    session.ignoreInterrupt(false);
     if (std.mem.eql(u8, signal, "SIGINT")) {
         const status = session.act(.interrupt);
         if (status != c.LP_OK and status != c.LP_ENGINE_ERROR) return status;
-    } else if (session.inferior_status.load(.acquire) == c.LP_INFERIOR_RUNNING) {
-        var number = signal;
+    } else if (session.inferior_status.load(.acquire) != c.LP_INFERIOR_UNKNOWN) {
+        var number: []const u8 = signal;
         for (0..3) |_| {
             if (number.len == 0) break;
             number = number[@min(number.len, std.unicode.utf8ByteSequenceLength(number[0]) catch 1)..];
@@ -1272,6 +1289,8 @@ pub export fn lp_interrupt(handle: ?*c.lp_session, stop_reason: c_int) c_int {
     }
     const stopped = lp_wait_for_stop(handle, 1000);
     session.stop_reason.store(stop_reason, .release);
+    // Something else stopped it first, the signal still arrives and would stop it again after a continue
+    if (stopped and session.other_stop.load(.acquire)) session.ignoreInterrupt(true);
     return if (stopped) c.LP_OK else c.LP_INFERIOR_NOT_STOPPED;
 }
 
@@ -1921,6 +1940,7 @@ export fn lp_send_command(handle: ?*c.lp_session, command: ?[*:0]const u8, flags
     const session: *Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
     if (flags & ~@as(u32, c.LP_COMMAND_CONTROL | c.LP_COMMAND_CLI_OUTPUT) != 0) return c.LP_INVALID_ARGUMENT;
     const text = std.mem.span(command orelse return c.LP_INVALID_ARGUMENT);
+    if (session.inferior_status.load(.acquire) == c.LP_INFERIOR_RUNNING) session.ignoreInterrupt(false);
     var reply: []const u8 = "";
     const status = session.backend.vtable.command(session.backend.context, text, flags, null, &reply);
     defer gpa.free(reply);
@@ -4805,6 +4825,7 @@ const Gdb = struct {
             const number = if (patterns.builtin(.breakpoint_number).?.search(&match, last.?)) std.fmt.parseInt(u32, match.group(1).?, 10) catch null else null;
             const tracking = if (number) |found| session.onHit(found) != c.LP_ON_HIT_BREAK else false;
             session.tracking.store(tracking, .release);
+            session.other_stop.store(!tracking and !std.mem.startsWith(u8, last.?, "stopped,reason=\"signal-received\""), .release);
             if (!tracking) session.stop_reason.store(session.interrupt_reason.load(.acquire), .release);
         }
         self.last_change = std.Io.Clock.awake.now(utils.io).nanoseconds;
