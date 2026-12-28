@@ -182,12 +182,15 @@ pub const Session = struct {
         const current = self.identity();
         status = self.patch(scope, address, bytes);
         if (status != c.LP_OK) return status;
-        for (self.edits.items) |entry| {
-            if (entry.address == address and std.meta.eql(entry.identity, current)) break;
-        } else {
-            self.edits.appendAssumeCapacity(.{ .identity = current, .address = address, .original = original });
-            recorded = true;
-        }
+        for (self.edits.items) |*entry| {
+            if (entry.address != address or !std.meta.eql(entry.identity, current)) continue;
+            if (entry.original.len >= original.len) return c.LP_OK;
+            @memcpy(original[0..entry.original.len], entry.original);
+            gpa.free(entry.original);
+            entry.original = original;
+            break;
+        } else self.edits.appendAssumeCapacity(.{ .identity = current, .address = address, .original = original });
+        recorded = true;
         return c.LP_OK;
     }
 
