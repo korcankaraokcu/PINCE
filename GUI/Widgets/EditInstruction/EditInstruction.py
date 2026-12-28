@@ -1,4 +1,4 @@
-from PyQt6.QtWidgets import QDialog, QWidget, QDialogButtonBox
+from PyQt6.QtWidgets import QDialog, QWidget, QDialogButtonBox, QMessageBox
 from GUI.Utils import guiutils, utilwidgets
 from GUI.Widgets.EditInstruction.Form.EditInstructionDialog import Ui_Dialog
 from libpince import debugcore, typedefs, utils
@@ -65,7 +65,9 @@ class EditInstructionDialog(QDialog, Ui_Dialog):
             elif new_length > old_length:
                 if not utilwidgets.InputDialog(self, tr.NEW_INSTR.format(new_length, old_length)).exec():
                     return
-            debugcore.modify_instruction(address, bytes_aob)
+            if not debugcore.modify_instruction(address, bytes_aob):
+                QMessageBox.information(self, tr.ERROR, tr.CHANGE_INSTRUCTION_FAILED.format(hex(address)))
+                return
         self.parent().refresh_hex_view()
         self.parent().refresh_disassemble_view()
         super().accept()

@@ -160,6 +160,7 @@ jump_to_cave = assemble(f&quot;jmp {cave:#x}&quot;, target)
 probe = read_bytes(target, len(jump_to_cave) + 15)
 stolen_size = utils.instruction_aligned_size(probe, len(jump_to_cave), debugcore.inferior_arch)
 if stolen_size == 0:
+    dealloc_cave(&quot;engine_code_cave&quot;)
     raise RuntimeError(&quot;Could not align stolen bytes to an instruction boundary&quot;)
 
 # RIP-relative instructions in the stolen bytes may need manual adjustment when relocated.
@@ -180,11 +181,14 @@ write_bytes(cave_body + jump_back, cave)
 
 # Pad leftover stolen_size bytes with NOPs so execution resumes on a clean
 # boundary (a partial instruction left over would corrupt decoding).
-patch(jump_to_cave + b&quot;\x90&quot; * (stolen_size - len(jump_to_cave)), target, expected=original)
+if not patch(jump_to_cave + b&quot;\x90&quot; * (stolen_size - len(jump_to_cave)), target, expected=original):
+    dealloc_cave(&quot;engine_code_cave&quot;)
+    raise RuntimeError(f&quot;Could not patch {target:#x}&quot;)
 print(f&quot;Injected {target:#x} -&gt; {cave:#x}, return {return_address:#x}&quot;)
 
 [DISABLE]
-restore(target)
+if not restore(target):
+    raise RuntimeError(f&quot;Could not restore {target:#x}&quot;)
 dealloc_cave(&quot;engine_code_cave&quot;)
 print(f&quot;Restored {target:#x}&quot;)
 </string>
@@ -258,12 +262,14 @@ print(f&quot;Restored {target:#x}&quot;)
 addr = aobscan_first(&quot;48 8B ?? ?? ?? 89&quot;)  # &lt;- Make sure to change this!
 if addr is None:
     raise RuntimeError(&quot;Pattern not found&quot;)
-nop(addr, 6)
+if not nop(addr, 6):
+    raise RuntimeError(f&quot;Could not NOP {addr:#x}&quot;)
 print(f&quot;NOPed {addr:#x}&quot;)
 
 [DISABLE]
 # addr carries over from [ENABLE]
-restore(addr)
+if not restore(addr):
+    raise RuntimeError(f&quot;Could not restore {addr:#x}&quot;)
 print(f&quot;Restored {addr:#x}&quot;)</string>
    </property>
   </action>
@@ -291,12 +297,14 @@ add dword ptr [rax], 0x2
 if len(replacement) != 3:
     raise RuntimeError(&quot;Replacement size must match target instruction&quot;)
 
-patch(replacement, addr, expected=&quot;83 00 ff&quot;)
+if not patch(replacement, addr, expected=&quot;83 00 ff&quot;):
+    raise RuntimeError(f&quot;Could not patch {addr:#x}&quot;)
 print(f&quot;Patched instruction at {addr:#x}&quot;)
 
 [DISABLE]
 # addr carries over from [ENABLE]
-restore(addr)
+if not restore(addr):
+    raise RuntimeError(f&quot;Could not restore {addr:#x}&quot;)
 print(f&quot;Restored {addr:#x}&quot;)</string>
    </property>
   </action>

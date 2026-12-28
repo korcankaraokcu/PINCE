@@ -327,6 +327,7 @@ class TranslationConstants(QObject):
         "It means that the function is overloaded"
     )
     NEW_INSTR = QT_TR_NOOP("New instruction is {} bytes long but old instruction is only {} bytes long\n" "This will cause an overflow, proceed?")
+    CHANGE_INSTRUCTION_FAILED = QT_TR_NOOP("Couldn't change the instruction at {}")
     IS_INVALID_EXPRESSION = QT_TR_NOOP("{} isn't a valid expression")
     LOG_FILE = QT_TR_NOOP("Log File of PID {}")
     LOG_CONTENTS = QT_TR_NOOP("Contents of {} (only last {} bytes are shown)")
