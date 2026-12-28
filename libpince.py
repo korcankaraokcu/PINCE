@@ -4143,18 +4143,13 @@ class Tracer:
         """The main tracer loop, call within a thread"""
         self.current_trace_count = 0
         trace_status_file = utils.get_trace_status_file(debugcore.currentpid)
-        while not (self.trace_status != typedefs.TRACE_STATUS.IDLE or self.cancel or debugcore.currentpid == -1):
-            try:
-                with open(trace_status_file, "r") as trace_file:
-                    self.trace_status = int(trace_file.read())
-            except (ValueError, FileNotFoundError):
-                pass
+        while not (self._is_triggered(trace_status_file) or self.cancel or debugcore.currentpid == -1):
             sleep(0.1)
-        if self.cancel or debugcore.currentpid == -1:
-            try:
-                delete_breakpoint(self.bp_num)
-            except Exception as error:
-                logger.warning(f"Couldn't delete the breakpoint of the trace: {error}")
+        try:
+            delete_breakpoint(self.bp_num)
+        except Exception as error:
+            logger.warning(f"Couldn't delete the breakpoint of the trace: {error}")
+        if debugcore.currentpid == -1 or not self._is_triggered(trace_status_file):
             self.trace_status = typedefs.TRACE_STATUS.FINISHED
             return
         debugcore.driving_inferior = True
@@ -4171,7 +4166,6 @@ class Tracer:
         # Root always be an empty node, it's up to you to use or delete it
         tree.append([("", None), None, []])
         try:  # In case process exits during the trace session
-            delete_breakpoint(self.bp_num)
             for x in range(self.max_trace_count):
                 if self.cancel or debugcore.currentpid == -1:
                     break
@@ -4226,6 +4220,14 @@ class Tracer:
                 logger.warning(f"Couldn't continue after the trace: {error}")
         debugcore.driving_inferior = False
         self.trace_status = typedefs.TRACE_STATUS.FINISHED
+
+    def _is_triggered(self, trace_status_file: str) -> bool:
+        try:
+            with open(trace_status_file, "r") as trace_file:
+                self.trace_status = int(trace_file.read())
+        except (ValueError, FileNotFoundError):
+            pass
+        return self.trace_status != typedefs.TRACE_STATUS.IDLE
 
     def cancel_trace(self) -> None:
         """Prematurely ends the trace session, trace data will still be collected"""
