@@ -114,15 +114,15 @@ pub const Session = struct {
     }
 
     fn detach(self: *Session) void {
-        const old = self.inferior_pid.load(.acquire);
-        if (old != -1) self.identified.store(false, .release);
-        self.forget();
-        if (self.ready.swap(false, .acq_rel)) {
-            self.inferior_pid.store(-1, .release);
-            if (old != -1) self.pid.store(0, .release);
-            self.inferior_status.store(c.LP_INFERIOR_UNKNOWN, .release);
-            self.backend.vtable.close(self.backend.context);
+        self.ready.store(false, .seq_cst);
+        const old = self.inferior_pid.swap(-1, .seq_cst);
+        if (old != -1) {
+            self.identified.store(false, .release);
+            self.pid.store(0, .release);
         }
+        self.forget();
+        self.inferior_status.store(c.LP_INFERIOR_UNKNOWN, .release);
+        self.backend.vtable.close(self.backend.context);
         if (old == -1) return;
         _ = utils.lp_path_delete(c.LP_PATH_IPC_DIR, @intCast(old));
         log(c.LP_LOG_INFO, "detach", "Detached from the process with PID: {d}", .{old});
@@ -131,7 +131,11 @@ pub const Session = struct {
     fn bind(self: *Session, pid: u32) c_int {
         var status = lp_open_process(@ptrCast(self), pid);
         if (status != c.LP_OK) return status;
-        self.inferior_pid.store(pid, .release);
+        self.inferior_pid.store(pid, .seq_cst);
+        if (!self.ready.load(.seq_cst)) {
+            self.detach();
+            return c.LP_ENGINE_NOT_INITIALIZED;
+        }
         self.forget();
         for ([_]c_int{ c.LP_PATH_IPC_DIR, c.LP_PATH_TMP_DIR }) |kind| {
             status = utils.createPath(kind, pid);
@@ -2840,15 +2844,15 @@ const Gdb = struct {
             terminal.lflag.ECHO = false;
             if (std.c.tcsetattr(self.master, .NOW, &terminal) != 0) break :spawn false;
             _ = self.expect("(gdb)", 30 * std.time.ms_per_s) catch break :spawn false;
+            session.ready.store(true, .release);
             self.reader = std.Thread.spawn(.{}, observe, .{self}) catch break :spawn false;
             break :spawn true;
         };
         if (!spawned) {
             log(c.LP_LOG_ERROR, "init_gdb", "Failed to start GDB: {s}", .{path});
-            close(self);
+            session.detach();
             return c.LP_ENGINE_SPAWN_FAILED;
         }
-        session.ready.store(true, .release);
 
         var gdbinit: [Dir.max_path_bytes]u8 = undefined;
         var status = setLogging(self, false);
@@ -4582,9 +4586,9 @@ const Gdb = struct {
                 session.events.push(.{ .kind = c.LP_EVENT_ENGINE_OUTPUT, .text = line });
             }
         }
-        session.ready.store(false, .release);
-        if (self.swapOutput(null)) |old| gpa.free(old);
         const pid = session.inferior_pid.load(.acquire);
+        if (ending != error.Closed) session.detach();
+        if (self.swapOutput(null)) |old| gpa.free(old);
         if (pid != -1) session.events.push(.{ .kind = c.LP_EVENT_PROCESS_EXITED, .pid = std.math.cast(u32, pid) orelse 0 });
         if (ending == error.Eof) log(c.LP_LOG_ERROR, "state_observe_thread", "Lost the connection to GDB, here's the rest of its output:\n{s}", .{self.buffer.items});
         log(c.LP_LOG_INFO, "state_observe_thread", "Exiting state_observe_thread", .{});
@@ -4656,7 +4660,7 @@ const Gdb = struct {
                     .{ .fd = self.master, .events = std.c.POLL.IN, .revents = 0 },
                     .{ .fd = self.wake[0], .events = std.c.POLL.IN, .revents = 0 },
                 };
-                const wait: c_int = if (timeout_ms < 0) -1 else @intCast(@max(0, @divFloor(deadline - std.Io.Clock.awake.now(utils.io).nanoseconds, std.time.ns_per_ms)));
+                const wait: c_int = if (timeout_ms < 0) 500 else @intCast(@max(0, @divFloor(deadline - std.Io.Clock.awake.now(utils.io).nanoseconds, std.time.ns_per_ms)));
                 const ready = std.c.poll(&fds, fds.len, wait);
                 if (ready < 0) {
                     if (std.c.errno(ready) == .INTR) continue;
@@ -4667,6 +4671,7 @@ const Gdb = struct {
                     while (std.c.read(self.wake[0], &sink, sink.len) > 0) {}
                     continue;
                 }
+                if (ready == 0 and timeout_ms < 0) continue;
                 if (ready == 0) return if (self.alive()) error.Timeout else error.Eof;
                 _ = try self.read(read_size);
             }
