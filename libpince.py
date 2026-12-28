@@ -65,7 +65,7 @@ regexes = types.ModuleType("libpince.regexes")
 
 # --------------------------------------------debugcore----------------------------------------------------------------
 
-regexes.gdb_state_observe = re.compile(r"^\*(stopped.+)|^\*(running)", re.MULTILINE)
+regexes.gdb_state_observe = re.compile(r"^\*(stopped.*)|^\*(running)", re.MULTILINE)
 regexes.gdb_error = re.compile(r"\^error")
 regexes.hex_plain = re.compile(r"[0-9a-fA-F]+")
 regexes.hex_number = re.compile(r"0x" + regexes.hex_plain.pattern)
