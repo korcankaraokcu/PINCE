@@ -2596,6 +2596,14 @@ fn readFile(path: []const u8) ?[]u8 {
     return reader.interface.allocRemaining(gpa, .unlimited) catch null;
 }
 
+fn readText(path: []const u8) ?[]const u8 {
+    const data = readFile(path) orelse return null;
+    defer gpa.free(data);
+    var decoder: msgpack.Decoder = .{ .data = data };
+    const value = decoder.str() catch return null;
+    return if (decoder.pos == data.len) gpa.dupe(u8, value) catch null else null;
+}
+
 const Mi = union(enum) {
     text: []const u8,
     list: *std.ArrayList(Mi),
@@ -4722,12 +4730,8 @@ const Gdb = struct {
             const ready = session.ready.load(.acquire);
             if (ready and !session.cancelling.load(.acquire)) {
                 result = if (receiving) received: {
-                    const data = readFile(reply_path) orelse break :received "";
-                    if (!cli_output) break :received data;
-                    defer gpa.free(data);
-                    var decoder: msgpack.Decoder = .{ .data = data };
-                    const value = decoder.str() catch break :received "";
-                    break :received if (decoder.pos == data.len) gpa.dupe(u8, value) catch "" else "";
+                    if (cli_output) break :received readText(reply_path) orelse "";
+                    break :received readFile(reply_path) orelse "";
                 } else self.swapOutput(null) orelse "";
             } else if (ready) {
                 if (!self.write("\x03")) return c.LP_IO_FAILED;
@@ -4788,11 +4792,20 @@ const Gdb = struct {
             var match: patterns.Match = .{};
             defer match.deinit();
             if (if (self.source) |source| source.regex.search(&match, line) else false) {
+                const cli_output = std.mem.startsWith(u8, line, "&\"cli-output ");
                 const body = values.strip(self.expect("(gdb)", -1) catch |err| {
                     ending = err;
                     break;
                 });
                 self.checkStatus(body);
+                // cli-output captures the status records of commands like "c&" and "si", they only show up in its reply.
+                if (cli_output) {
+                    var storage: [Dir.max_path_bytes]u8 = undefined;
+                    const text = if (utils.pathText(c.LP_PATH_TO_PINCE, pid, null, &storage)) |path| readText(path) orelse "" else |_| "";
+                    defer gpa.free(text);
+                    var first: usize = 0;
+                    if (std.mem.find(u8, text, "^running\n*running,") != null) while (nextLine(text, &first)) |record| self.checkStatus(record);
+                }
                 if (self.swapOutput(gpa.dupe(u8, body) catch "")) |old| gpa.free(old);
                 if (session.output_mode.load(.monotonic) & command_output != 0) log(c.LP_LOG_DEBUG, "state_observe_thread", "{s}", .{body});
             } else {
