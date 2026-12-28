@@ -75,6 +75,7 @@ pub const Session = struct {
     breakpoint_lock: std.Io.Mutex = .init,
     on_hits: std.ArrayList(OnHit) = .empty,
     chains: std.ArrayList(Chain) = .empty,
+    originals: std.AutoArrayHashMapUnmanaged(u64, u8) = .empty,
     tracking: std.atomic.Value(bool) = .init(false),
     allocation_lock: std.Io.Mutex = .init,
     allocations: std.ArrayList(Allocation) = .empty,
@@ -109,6 +110,11 @@ pub const Session = struct {
             if (count == 0) return c.LP_WRITE_FAILED;
             done += count;
         }
+        self.breakpoint_lock.lockUncancelable(utils.io);
+        defer self.breakpoint_lock.unlock(utils.io);
+        for (self.originals.keys(), self.originals.values()) |covered, *original| {
+            if (covered -% address < bytes.len) original.* = bytes[covered - address];
+        }
         return c.LP_OK;
     }
 
@@ -127,7 +133,7 @@ pub const Session = struct {
         self.inferior_status.store(c.LP_INFERIOR_UNKNOWN, .release);
         const killed = self.backend.vtable.close(self.backend.context);
         if (old == -1) return;
-        if (killed) if (std.Thread.spawn(.{}, cleanAfterGdb, .{@as(std.c.pid_t, @intCast(old))})) |thread| thread.join() else |_| {};
+        if (killed) if (std.Thread.spawn(.{}, cleanAfterGdb, .{ self, @as(std.c.pid_t, @intCast(old)) })) |thread| thread.join() else |_| {};
         _ = utils.lp_path_delete(c.LP_PATH_IPC_DIR, @intCast(old));
         log(c.LP_LOG_INFO, "detach", "Detached from the process with PID: {d}", .{old});
     }
@@ -668,6 +674,7 @@ export fn lp_session_destroy(handle: ?*c.lp_session) void {
     for (session.edits.items) |entry| gpa.free(entry.original);
     session.edits.deinit(gpa);
     session.on_hits.deinit(gpa);
+    session.originals.deinit(gpa);
     session.chains.deinit(gpa);
     for ([_]*std.ArrayList(Allocation){ &session.allocations, &session.caves }) |records| {
         for (records.items) |entry| gpa.free(entry.name);
@@ -1047,6 +1054,7 @@ export fn lp_session_start_engine(handle: ?*c.lp_session) c_int {
         session.breakpoint_lock.lockUncancelable(utils.io);
         defer session.breakpoint_lock.unlock(utils.io);
         session.on_hits.clearRetainingCapacity();
+        session.originals.clearRetainingCapacity();
         session.chains.clearRetainingCapacity();
     }
     session.tracking.store(false, .release);
@@ -1137,19 +1145,21 @@ export fn lp_can_attach(pid: u32) bool {
     return true;
 }
 
-// GDB can't take its hardware breakpoints back if it crashes or gets killed.
-// They stay in the debug registers of the threads and the process dies of SIGTRAP at the next hit.
+// GDB can't take its breakpoints back if it crashes or gets killed.
+// They stay in the code and in the debug registers of the threads, the process dies of SIGTRAP at the next hit.
 // The same happens with hits and steps GDB hasn't seen yet and a SIGSTOP it has sent would freeze the process.
 // Has to run in its own thread, if something doesn't stop in time then Linux lets go of it once this thread ends.
-fn cleanAfterGdb(pid: std.c.pid_t) void {
+fn cleanAfterGdb(session: *Session, pid: std.c.pid_t) void {
     const PTRACE = std.os.linux.PTRACE;
     const SIG = std.os.linux.SIG;
     const wait_all = 0x40000000;
     const dr7_offset = 904;
+    const rip_offset = 128;
+    const si_kernel = 0x80;
     var path: [40]u8 = undefined;
     var threads = Dir.cwd().openDir(utils.io, std.mem.print(&path, "/proc/{d}/task", .{pid}) catch unreachable, .{ .iterate = true }) catch return;
     defer threads.close(utils.io);
-    var held: std.ArrayList(std.c.pid_t) = .empty;
+    var held: std.ArrayList(struct { id: std.c.pid_t, signal: u32 = 0 }) = .empty;
     defer held.deinit(gpa);
     var entries = threads.iterate();
     while (entries.next(utils.io) catch null) |entry| {
@@ -1157,24 +1167,42 @@ fn cleanAfterGdb(pid: std.c.pid_t) void {
         held.ensureUnusedCapacity(gpa, 1) catch break;
         if (std.c.ptrace(PTRACE.SEIZE, id, null, null) == -1) continue;
         _ = std.c.ptrace(PTRACE.INTERRUPT, id, null, null);
-        held.appendAssumeCapacity(id);
+        held.appendAssumeCapacity(.{ .id = id });
     }
     _ = std.c.kill(pid, .CONT);
     const deadline = std.Io.Clock.awake.now(utils.io).nanoseconds + std.time.ns_per_s;
-    for (held.items) |id| {
-        var signal: u32 = 0;
+    var stopped: std.c.pid_t = 0;
+    for (held.items) |*thread| {
         while (true) {
             var status: c_int = 0;
-            while (std.c.waitpid(id, &status, std.c.W.NOHANG | wait_all) == 0 and std.Io.Clock.awake.now(utils.io).nanoseconds < deadline) {
+            while (std.c.waitpid(thread.id, &status, std.c.W.NOHANG | wait_all) == 0 and std.Io.Clock.awake.now(utils.io).nanoseconds < deadline) {
                 utils.io.sleep(.fromMicroseconds(100), .awake) catch {};
             }
-            signal = @as(u32, @bitCast(status)) >> 8;
-            _ = std.c.ptrace(PTRACE.POKEUSER, id, @ptrFromInt(dr7_offset), null);
-            if (signal <= 0xff or !trapPending(id)) break;
-            _ = std.c.ptrace(PTRACE.CONT, id, null, null);
+            thread.signal = @as(u32, @bitCast(status)) >> 8;
+            if (status & 0xff == 0x7f) stopped = thread.id;
+            _ = std.c.ptrace(PTRACE.POKEUSER, thread.id, @ptrFromInt(dr7_offset), null);
+            if (thread.signal <= 0xff or !trapPending(thread.id)) break;
+            _ = std.c.ptrace(PTRACE.CONT, thread.id, null, null);
+        }
+    }
+    session.breakpoint_lock.lockUncancelable(utils.io);
+    defer session.breakpoint_lock.unlock(utils.io);
+    for (session.originals.keys(), session.originals.values()) |address, original| {
+        const word: ?*anyopaque = @ptrFromInt(address & ~@as(u64, 7));
+        const shift: u6 = @intCast(address % 8 * 8);
+        const code: u64 = @bitCast(std.c.ptrace(PTRACE.PEEKDATA, stopped, word, null));
+        if (code >> shift & 0xff == 0xcc) _ = std.c.ptrace(PTRACE.POKEDATA, stopped, word, @ptrFromInt(code ^ @as(u64, 0xcc ^ original) << shift));
+    }
+    for (held.items) |thread| {
+        var signal = thread.signal;
+        if (signal == @backingInt(SIG.TRAP)) {
+            var info: std.os.linux.siginfo_t = undefined;
+            const pc: u64 = @bitCast(std.c.ptrace(PTRACE.PEEKUSER, thread.id, @ptrFromInt(rip_offset), null));
+            if (std.c.ptrace(PTRACE.GETSIGINFO, thread.id, null, &info) == 0 and info.code == si_kernel and session.originals.contains(pc -% 1))
+                _ = std.c.ptrace(PTRACE.POKEUSER, thread.id, @ptrFromInt(rip_offset), @ptrFromInt(pc - 1));
         }
         if (signal > 0xff or signal == @backingInt(SIG.TRAP) or signal == @backingInt(SIG.STOP)) signal = 0;
-        _ = std.c.ptrace(PTRACE.DETACH, id, null, @ptrFromInt(signal));
+        _ = std.c.ptrace(PTRACE.DETACH, thread.id, null, @ptrFromInt(signal));
     }
 }
 
@@ -3079,6 +3107,7 @@ const Gdb = struct {
         const session = self.owner();
         self.setPincePaths(status);
         if (status.* != c.LP_OK) return status.*;
+        self.saveOriginals();
         {
             session.dissect_lock.lockUncancelable(utils.io);
             defer session.dissect_lock.unlock(utils.io);
@@ -3108,6 +3137,7 @@ const Gdb = struct {
             .phase_in => "phase-in",
         }});
         defer gpa.free(reply);
+        if (action == .step_over or action == .step_out) self.saveOriginals();
         if (status != c.LP_OK or !failed(reply)) return status;
         return if (action == .probe or action == .interrupt) c.LP_ENGINE_ERROR else refused(reply);
     }
@@ -4541,6 +4571,29 @@ const Gdb = struct {
 
     fn command(context: *anyopaque, text: []const u8, flags: u32, payload: ?[]const u8, reply: *[]const u8) c_int {
         const self: *Gdb = @ptrCast(@alignCast(context));
+        const status = self.send(text, flags, payload, reply);
+        if (status == c.LP_OK and std.mem.find(u8, reply.*, "=breakpoint-created") != null) self.saveOriginals();
+        return status;
+    }
+
+    fn saveOriginals(self: *Gdb) void {
+        const session = self.owner();
+        var status: c_int = c.LP_OK;
+        const reply = self.ask(&status, receive_payload, null, "pince-read-breakpoint-bytes", .{});
+        defer gpa.free(reply);
+        var decoder: msgpack.Decoder = .{ .data = reply };
+        const count = decoder.mapLen() catch return;
+        session.breakpoint_lock.lockUncancelable(utils.io);
+        defer session.breakpoint_lock.unlock(utils.io);
+        session.originals.clearRetainingCapacity();
+        for (0..count) |_| {
+            const address = std.math.cast(u64, decoder.int() catch return) orelse return;
+            const original = std.math.cast(u8, decoder.int() catch return) orelse return;
+            session.originals.put(gpa, address, original) catch return;
+        }
+    }
+
+    fn send(self: *Gdb, text: []const u8, flags: u32, payload: ?[]const u8, reply: *[]const u8) c_int {
         const session = self.owner();
         const control = flags & c.LP_COMMAND_CONTROL != 0;
         const cli_output = flags & c.LP_COMMAND_CLI_OUTPUT != 0;

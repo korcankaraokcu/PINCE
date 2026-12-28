@@ -39,6 +39,7 @@ ADDRESS_WITH_SYMBOL = re.compile(r"((0x[0-9a-fA-F]+)\s*(<.+>)?)")  # 0x7f3067f11
 MAX_FRAME_COUNT = re.compile(r"#(\d+)\s+.*")
 FRAME_ADDRESS = re.compile(r"frame\s+at\s+(0x[0-9a-fA-F]+)")  # frame at 0x7ffe1e989950
 RETURN_ADDRESS = re.compile(r"saved.*=\s+(0x[0-9a-fA-F]+)")  # saved rip = 0x7f633a853fe4
+BREAKPOINT_ADDRESS = re.compile(r"^-?\d.* [yn]-?\s+(0x[0-9a-fA-F]+)", re.MULTILINE)
 INFO_FUNCTIONS_NON_DEBUGGING = re.compile(r"(0x[0-9a-fA-F]+)\s+(.*)")
 MODULE_REFERENCE = r"(?<![\w.])({})(?:\[(\d+)\])?(?![\w.])"
 HEX_ARITHMETIC = re.compile(r"[0-9a-fA-FxX+\-*/(). ]+")
@@ -431,6 +432,22 @@ class GetFrameInfo(gdb.Command):
         send_to_pince(frame_info)
 
 
+# "maint info breakpoints" also lists the ones GDB sets for itself, for example in ld.so to notice new libraries.
+# GDB never shows us its own int3, so these are the bytes the process had there before.
+class ReadBreakpointBytes(gdb.Command):
+    def __init__(self) -> None:
+        super(ReadBreakpointBytes, self).__init__("pince-read-breakpoint-bytes", gdb.COMMAND_USER)
+
+    def invoke(self, argument: str, from_tty: bool) -> None:
+        originals = {}
+        for address in BREAKPOINT_ADDRESS.findall(gdb.execute("maint info breakpoints", to_string=True)):
+            try:
+                originals[int(address, 16)] = gdb.selected_inferior().read_memory(int(address, 16), 1)[0][0]
+            except gdb.MemoryError:
+                pass
+        send_to_pince(originals)
+
+
 class GetTrackWatchpointInfo(gdb.Command):
     def __init__(self) -> None:
         super(GetTrackWatchpointInfo, self).__init__("pince-get-track-watchpoint-info", gdb.COMMAND_USER)
@@ -618,6 +635,7 @@ GetStackTraceInfo()
 GetStackInfo()
 GetFrameReturnAddresses()
 GetFrameInfo()
+ReadBreakpointBytes()
 GetTrackWatchpointInfo()
 GetTrackBreakpointInfo()
 PhaseOut()
