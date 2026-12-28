@@ -1145,10 +1145,13 @@ export fn lp_is_attached(handle: ?*c.lp_session) bool {
 }
 
 export fn lp_can_attach(pid: u32) bool {
-    if (pid == 0 or std.c.ptrace(std.os.linux.PTRACE.ATTACH, @bitCast(pid), null, null) == -1) return false;
-    var status: c_int = undefined;
+    const PTRACE = std.os.linux.PTRACE;
+    if (pid == 0 or std.c.ptrace(PTRACE.SEIZE, @bitCast(pid), null, null) == -1) return false;
+    _ = std.c.ptrace(PTRACE.INTERRUPT, @bitCast(pid), null, null);
+    var status: c_int = 0;
     while (std.c.errno(std.c.waitpid(@bitCast(pid), &status, 0)) == .INTR) {}
-    _ = std.c.ptrace(std.os.linux.PTRACE.DETACH, @bitCast(pid), null, null);
+    const signal = @as(u32, @bitCast(status)) >> 8;
+    _ = std.c.ptrace(PTRACE.DETACH, @bitCast(pid), null, @ptrFromInt(if (signal > 0xff) 0 else signal));
     utils.io.sleep(.fromMilliseconds(10), .awake) catch {};
     return true;
 }
