@@ -947,6 +947,8 @@ class MemoryViewWindow(QMainWindow, Ui_MainWindow_MemoryView):
             self.tableWidget_Disassemble.item(row, col).setData(Qt.ItemDataRole.BackgroundRole, color)
 
     def on_process_stop(self) -> None:
+        if debugcore.currentpid == -1:
+            return
         if debugcore.stop_reason == typedefs.STOP_REASON.PAUSE:
             self.setWindowTitle(tr.MV_PAUSED)
             return
