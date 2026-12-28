@@ -4213,11 +4213,13 @@ class Tracer:
         except Exception:
             traceback.print_exc()
         self.trace_data = (tree, root_index)
-        if not self.stop_after_trace:
-            try:
+        try:
+            if not wait_for_stop(0.5):
+                interrupt_inferior()
+            if not self.stop_after_trace:
                 continue_inferior()
-            except Exception as error:
-                logger.warning(f"Couldn't continue after the trace: {error}")
+        except Exception as error:
+            logger.warning(f"Couldn't continue after the trace: {error}")
         debugcore.driving_inferior = False
         self.trace_status = typedefs.TRACE_STATUS.FINISHED
 
