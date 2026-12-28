@@ -3672,7 +3672,7 @@ const Gdb = struct {
     fn protect(context: *anyopaque, page: u64, length: u128, prot: u32) c_int {
         const self: *Gdb = @ptrCast(@alignCast(context));
         var status: c_int = c.LP_OK;
-        var value = self.printed(&status, "p (int)mprotect({d}, {d}, {d})", .{ page, length, prot });
+        var value = self.printed(&status, "p (int)mprotect((void*){d}, {d}, {d})", .{ page, length, prot });
         if (status == c.LP_OK and value == null) {
             if (self.owner().libcSymbol("mprotect")) |at| value = self.printed(&status, "p ((int(*)(void*, unsigned long, int)) 0x{x})((void*){d}, {d}, {d})", .{ at, page, length, prot });
         }
