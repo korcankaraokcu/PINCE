@@ -4147,11 +4147,13 @@ class Tracer:
                 pass
             sleep(0.1)
         if self.cancel or debugcore.currentpid == -1:
-            delete_breakpoint(self.bp_num)
+            try:
+                delete_breakpoint(self.bp_num)
+            except Exception as error:
+                logger.warning(f"Couldn't delete the breakpoint of the trace: {error}")
             self.trace_status = typedefs.TRACE_STATUS.FINISHED
             return
         debugcore.driving_inferior = True
-        delete_breakpoint(self.bp_num)
         self.trace_status = typedefs.TRACE_STATUS.TRACING
 
         # The reason we don't use a tree class is to make the tree json-compatible
@@ -4165,6 +4167,7 @@ class Tracer:
         # Root always be an empty node, it's up to you to use or delete it
         tree.append([("", None), None, []])
         try:  # In case process exits during the trace session
+            delete_breakpoint(self.bp_num)
             for x in range(self.max_trace_count):
                 if self.cancel or debugcore.currentpid == -1:
                     break
@@ -4215,7 +4218,10 @@ class Tracer:
         self.trace_status = typedefs.TRACE_STATUS.FINISHED
         debugcore.driving_inferior = False
         if not self.stop_after_trace:
-            continue_inferior()
+            try:
+                continue_inferior()
+            except Exception as error:
+                logger.warning(f"Couldn't continue after the trace: {error}")
 
     def cancel_trace(self) -> None:
         """Prematurely ends the trace session, trace data will still be collected"""
