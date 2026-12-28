@@ -480,6 +480,11 @@ pub const Session = struct {
         current.generation += 1;
     }
 
+    fn report(self: *Session, status: c_int) void {
+        self.reported_status.store(status, .release);
+        self.events.push(.{ .kind = c.LP_EVENT_STATUS_CHANGED, .status = @intCast(status), .stop_reason = @bitCast(self.stop_reason.load(.acquire)) });
+    }
+
     fn forget(self: *Session) void {
         self.allocation_lock.lockUncancelable(utils.io);
         defer self.allocation_lock.unlock(utils.io);
@@ -2809,6 +2814,7 @@ const Gdb = struct {
     output: ?[]const u8 = null,
     source: ?struct { pid: i64, regex: patterns.Regex } = null,
     next_look: i96 = 0,
+    last_change: i96 = 0,
     dead: bool = false,
 
     const vtable: DebugBackend.VTable = .{
@@ -4789,9 +4795,20 @@ const Gdb = struct {
             const number = if (patterns.builtin(.breakpoint_number).?.search(&match, last.?)) std.fmt.parseInt(u32, match.group(1).?, 10) catch null else null;
             session.tracking.store(if (number) |found| session.onHit(found) != c.LP_ON_HIT_BREAK else false, .release);
         }
+        self.last_change = std.Io.Clock.awake.now(utils.io).nanoseconds;
         if (session.inferior_status.swap(status, .acq_rel) == status or session.tracking.load(.acquire) or session.driving.load(.acquire)) return;
-        session.reported_status.store(status, .release);
-        session.events.push(.{ .kind = c.LP_EVENT_STATUS_CHANGED, .status = @intCast(status), .stop_reason = @bitCast(session.stop_reason.load(.acquire)) });
+        session.report(status);
+    }
+
+    // Hits of tracked breakpoints aren't reported because their commands continue the process right away.
+    // If that doesn't happen, nobody knows that the process is stopped.
+    fn reportHidden(self: *Gdb) void {
+        const session = self.owner();
+        const status = session.inferior_status.load(.acquire);
+        if (status == session.reported_status.load(.acquire) or session.driving.load(.acquire)) return;
+        if (std.Io.Clock.awake.now(utils.io).nanoseconds - self.last_change < 500 * std.time.ns_per_ms) return;
+        session.tracking.store(false, .release);
+        session.report(status);
     }
 
     fn expect(self: *Gdb, needle: []const u8, timeout_ms: c_int) Ending![]const u8 {
@@ -4822,6 +4839,7 @@ const Gdb = struct {
                 if (!self.readable()) return error.Eof;
                 _ = try self.read(read_size);
             } else {
+                if (timeout_ms < 0) self.reportHidden();
                 var fds = [_]std.c.pollfd{
                     .{ .fd = self.master, .events = std.c.POLL.IN, .revents = 0 },
                     .{ .fd = self.wake[0], .events = std.c.POLL.IN, .revents = 0 },
