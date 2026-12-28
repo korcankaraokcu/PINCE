@@ -34,7 +34,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QObject, QRegularExpression
 from PyQt6.QtGui import QShortcut, QRegularExpressionValidator
 from libpince import debugcore, utils, typedefs, regexes
-from libpince.libmemscan.memscan import ScanLevel
+from libpince.scancore import ScanLevel
 from tr.tr import TranslationConstants as tr
 from typing import overload
 from contextlib import contextmanager

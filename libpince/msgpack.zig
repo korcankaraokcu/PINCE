@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 //! Minimal MessagePack implementation.
-//! Some things are omitted as they're not relevant to PINCE, like int decoding (but we encode to prevent issues while serializing)
+//! Some things are omitted as they're not relevant to PINCE.
 //! Msgpack is better than JSON for our specific needs:
 //! - Tiny implementation and no dependency on JSON libraries which can be beefy.
 //! - Much more compact structure, useful for enumerating thousands of classes and fields in Mono.
@@ -126,18 +126,16 @@ pub const Decoder = struct {
     data: []const u8,
     pos: usize = 0,
 
+    fn slice(self: *Decoder, n: usize) ![]const u8 {
+        if (n > self.data.len - self.pos) return error.Eof;
+        defer self.pos += n;
+        return self.data[self.pos..][0..n];
+    }
     fn take(self: *Decoder) !u8 {
-        if (self.pos >= self.data.len) return error.Eof;
-        const b = self.data[self.pos];
-        self.pos += 1;
-        return b;
+        return self.beN(u8);
     }
     fn beN(self: *Decoder, comptime T: type) !T {
-        const sz = @sizeOf(T);
-        if (self.pos + sz > self.data.len) return error.Eof;
-        const v = std.mem.readInt(T, self.data[self.pos..][0..sz], .big);
-        self.pos += sz;
-        return v;
+        return std.mem.readInt(T, (try self.slice(@sizeOf(T)))[0..@sizeOf(T)], .big);
     }
     pub fn mapLen(self: *Decoder) !usize {
         const b = try self.take();
@@ -165,10 +163,7 @@ pub const Decoder = struct {
         } else if (b == 0xdb) {
             n = try self.beN(u32);
         } else return error.NotStr;
-        if (self.pos + n > self.data.len) return error.Eof;
-        const s = self.data[self.pos .. self.pos + n];
-        self.pos += n;
-        return s;
+        return self.slice(n);
     }
     pub fn uint(self: *Decoder) !u64 {
         const b = try self.take();
@@ -178,5 +173,40 @@ pub const Decoder = struct {
         if (b == 0xce) return try self.beN(u32);
         if (b == 0xcf) return try self.beN(u64);
         return error.NotUint;
+    }
+    pub fn int(self: *Decoder) !i65 {
+        const b = try self.take();
+        if (b < 0x80) return b;
+        if (b >= 0xe0) return @as(i8, @bitCast(b));
+        if (b == 0xcc) return try self.take();
+        if (b == 0xcd) return try self.beN(u16);
+        if (b == 0xce) return try self.beN(u32);
+        if (b == 0xcf) return try self.beN(u64);
+        if (b == 0xd0) return try self.beN(i8);
+        if (b == 0xd1) return try self.beN(i16);
+        if (b == 0xd2) return try self.beN(i32);
+        if (b == 0xd3) return try self.beN(i64);
+        return error.NotInt;
+    }
+    pub fn boolean(self: *Decoder) !bool {
+        return switch (try self.take()) {
+            0xc2 => false,
+            0xc3 => true,
+            else => error.NotBool,
+        };
+    }
+    pub fn bin(self: *Decoder) ![]const u8 {
+        const n: usize = switch (try self.take()) {
+            0xc4 => try self.take(),
+            0xc5 => try self.beN(u16),
+            0xc6 => try self.beN(u32),
+            else => return error.NotBin,
+        };
+        return self.slice(n);
+    }
+    pub fn nil(self: *Decoder) bool {
+        if (self.pos >= self.data.len or self.data[self.pos] != 0xc0) return false;
+        self.pos += 1;
+        return true;
     }
 };

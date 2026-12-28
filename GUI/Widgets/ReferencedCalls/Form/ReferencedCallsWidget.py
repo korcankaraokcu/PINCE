@@ -73,7 +73,7 @@ class Ui_Form(object):
     def retranslateUi(self, Form):
         _translate = QtCore.QCoreApplication.translate
         Form.setWindowTitle(_translate("Form", "Referenced Calls"))
-        self.lineEdit_Regex.setPlaceholderText(_translate("Form", "Enter a string or a python regex"))
+        self.lineEdit_Regex.setPlaceholderText(_translate("Form", "Enter a string or a PCRE2 regex"))
         self.checkBox_CaseSensitive.setToolTip(_translate("Form", "Ignore case if checked"))
         self.checkBox_CaseSensitive.setText(_translate("Form", "Case sensitive"))
         self.checkBox_Regex.setToolTip(_translate("Form", "Your string will be treated as a regex if checked"))

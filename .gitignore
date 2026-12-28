@@ -3,10 +3,11 @@ __pycache__/
 .vscode/*
 !.vscode/launch.json
 !.vscode/settings.json
-libpince/libmemscan/*
-libpince/libmono_collector/*
-mono_collector/*
-!mono_collector/*.zig
+.zig/
+libpince/.zig-cache/
+libpince/zig-pkg/
+libpince/zig-out/
+libpince/libpince.so
 docs/build/*
 *.directory
 *.lprof

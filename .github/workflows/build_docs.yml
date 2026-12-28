@@ -28,6 +28,13 @@ jobs:
         pip3 install --upgrade pip
         pip3 install -r requirements.txt
 
+    - name: Build libpince
+      run: |
+        PINCE_LIB_ONLY=1
+        SCRIPTDIR="$PWD"
+        . ./install.sh
+        build_libpince
+
     - name: Install Sphinx
       run: |
         cd docs

@@ -19,11 +19,11 @@ const std = @import("std");
 const linux = std.os.linux;
 const common = @import("common.zig");
 const rt = @import("runtime.zig");
-const msgpack = @import("msgpack.zig");
+const msgpack = @import("msgpack");
 const Encoder = msgpack.Encoder;
 const eql = common.eql;
 
-const EINTR = -@as(isize, @intFromEnum(linux.E.INTR));
+const EINTR = -@as(isize, @backingInt(linux.E.INTR));
 const ws = std.os.windows.ws2_32;
 
 var started = std.atomic.Value(bool).init(false);
@@ -76,7 +76,7 @@ fn setupListener() ?Sock {
     if (@as(isize, @bitCast(rc)) < 0) return null;
     const fd: i32 = @intCast(rc);
     var namebuf: [64]u8 = undefined;
-    const name = std.fmt.bufPrint(&namebuf, "pince-mono-{d}", .{linux.getpid()}) catch {
+    const name = std.mem.print(&namebuf, "pince-mono-{d}", .{linux.getpid()}) catch {
         _ = linux.close(fd);
         return null;
     };
@@ -202,27 +202,27 @@ fn dispatch(allocator: std.mem.Allocator, backend: *const rt.Backend, req_bytes:
     var tenc = Encoder{ .list = &tmp, .allocator = allocator };
 
     const result: anyerror!void = if (eql(op, "assemblies"))
-        backend.assemblies(&tenc)
+        backend.assembliesFn(backend.ctx, &tenc)
     else if (eql(op, "classes"))
-        backend.classes(image, &tenc)
+        backend.classesFn(backend.ctx, image, &tenc)
     else if (eql(op, "fields"))
-        backend.fields(klass, &tenc)
+        backend.fieldsFn(backend.ctx, klass, &tenc)
     else if (eql(op, "methods"))
-        backend.methods(klass, &tenc)
+        backend.methodsFn(backend.ctx, klass, &tenc)
     else if (eql(op, "compile"))
-        backend.compile(method, &tenc)
+        backend.compileFn(backend.ctx, method, &tenc)
     else if (eql(op, "static_addr"))
-        backend.staticAddr(klass, field, &tenc)
+        backend.staticAddrFn(backend.ctx, klass, field, &tenc)
     else if (eql(op, "class_info"))
-        backend.classInfo(klass, &tenc)
+        backend.classInfoFn(backend.ctx, klass, &tenc)
     else if (eql(op, "type_klass"))
-        backend.typeKlass(field, &tenc)
+        backend.typeKlassFn(backend.ctx, field, &tenc)
     else if (eql(op, "instance_marker"))
-        backend.instanceMarker(klass, &tenc)
+        backend.instanceMarkerFn(backend.ctx, klass, &tenc)
     else if (eql(op, "invoke"))
-        backend.invoke(method, obj, args_buf[0..args_len], &tenc)
+        backend.invokeFn(backend.ctx, method, obj, args_buf[0..args_len], &tenc)
     else if (eql(op, "signature"))
-        backend.signature(method, &tenc)
+        backend.signatureFn(backend.ctx, method, &tenc)
     else
         error.UnknownOp;
 

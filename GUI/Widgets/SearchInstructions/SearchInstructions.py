@@ -6,7 +6,6 @@ from GUI.Widgets.LoadingDialog.LoadingDialog import LoadingDialog
 from GUI.Widgets.SearchInstructions.Form.SearchInstructionsWidget import Ui_Form
 from libpince import debugcore, utils
 from tr.tr import TranslationConstants as tr
-import re
 
 # represents the index of columns in search instructions table
 ADDR_COL = 0
@@ -37,12 +36,6 @@ class SearchInstructionsWidget(QWidget, Ui_Form):
         regex = self.lineEdit_Regex.text()
         case_sensitive = self.checkBox_CaseSensitive.isChecked()
         enable_regex = self.checkBox_Regex.isChecked()
-        if enable_regex:
-            try:
-                re.compile(regex) if case_sensitive else re.compile(regex, re.IGNORECASE)
-            except re.error:
-                QMessageBox.information(self, tr.ERROR, tr.INVALID_REGEX)
-                return
         self.loading_dialog = LoadingDialog(self)
         self.background_thread = self.loading_dialog.background_thread
         self.background_thread.overridden_func = lambda: self.process_data(regex, start_address, end_address, case_sensitive, enable_regex)
@@ -54,6 +47,7 @@ class SearchInstructionsWidget(QWidget, Ui_Form):
 
     def apply_data(self, disas_data: list | None) -> None:
         if disas_data is None:
+            QMessageBox.information(self, tr.ERROR, tr.INVALID_REGEX)
             return
         self.tableWidget_Instructions.setSortingEnabled(False)
         self.tableWidget_Instructions.setRowCount(0)

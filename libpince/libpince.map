@@ -1,0 +1,9 @@
+# Only export our own functions.
+# Without this, capstone and the static libc++ also export theirs because -fvisibility=hidden doesn't apply to them.
+# Qt uses libstdc++ in the same process and it might end up using these instead, such as operator new and delete.
+LIBPINCE_1 {
+	global:
+		lp_*;
+	local:
+		*;
+};

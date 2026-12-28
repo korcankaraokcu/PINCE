@@ -17,7 +17,7 @@
 //! Resolves mono_* via dlsym from the already loaded runtime, attaches the worker thread and implements the runtime.Backend vtable.
 const std = @import("std");
 const rt = @import("runtime.zig");
-const Encoder = @import("msgpack.zig").Encoder;
+const Encoder = @import("msgpack").Encoder;
 const resolver = @import("resolver.zig");
 const common = @import("common.zig");
 
@@ -159,7 +159,6 @@ pub fn load(allocator: std.mem.Allocator) !?rt.Backend {
 
     return rt.Backend{
         .ctx = api,
-        .kind = .mono,
         .assembliesFn = monoAssemblies,
         .classesFn = monoClasses,
         .fieldsFn = monoFields,
@@ -413,7 +412,7 @@ fn monoSignature(ctx: *anyopaque, method_u: u64, e: *Encoder) !void {
             try e.str(cspan(name_buf[idx]));
         } else {
             var nb: [16]u8 = undefined;
-            try e.str(std.fmt.bufPrint(&nb, "arg{d}", .{idx}) catch "arg");
+            try e.str(std.mem.print(&nb, "arg{d}", .{idx}) catch "arg");
         }
         try e.str("tag");
         try e.str(tag);

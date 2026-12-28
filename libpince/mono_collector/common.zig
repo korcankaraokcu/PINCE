@@ -16,12 +16,12 @@
 //! Helpers shared by the mono and il2cpp backends.
 const std = @import("std");
 const builtin = @import("builtin");
-const Encoder = @import("msgpack.zig").Encoder;
+const Encoder = @import("msgpack").Encoder;
 
 // x86 WINE also uses cdecl.
-pub const is_windows = builtin.os.tag == .windows;
-pub const win64_abi = is_windows and builtin.cpu.arch == .x86_64;
-pub const CC: std.builtin.CallingConvention = if (win64_abi) .winapi else .c;
+pub const is_windows = builtin.target.os.tag == .windows;
+pub const win64_abi = is_windows and builtin.target.cpu.arch == .x86_64;
+pub const CC: std.lang.CallingConvention = if (win64_abi) .winapi else .c;
 pub const CStr = [*:0]const u8;
 
 pub inline fn cspan(p: ?CStr) []const u8 {
