@@ -2682,6 +2682,11 @@ class _Debugcore(types.ModuleType):
     def currentpid(self) -> int:
         return _lib.lp_session_pid(_session) or -1
 
+    # A string. Memory file of the currently attached/created process
+    @property
+    def mem_file(self) -> str:
+        return f"/proc/{self.currentpid}/mem"
+
     # An integer. Can be a member of typedefs.STOP_REASON
     @property
     def stop_reason(self) -> int:
@@ -2732,9 +2737,6 @@ debugcore.gdb_async_output = typedefs.RegisterQueue()
 
 # Emitted whenever dissect_code() advances, read the new state with get_dissect_code_status()
 debugcore.dissect_code_status_changed = typedefs.Signal()
-
-# A string. Memory file of the currently attached/created process
-debugcore.mem_file = f"/proc/{debugcore.currentpid}/mem"
 
 # Dictionary that maps an id or name to allocated memory.
 # If an user allocates memory without a name, it will be given a random ID set as string.
@@ -3010,10 +3012,7 @@ def attach(pid: int | str, gdb_path: str = utils.get_default_gdb_path()) -> int 
         _Status.ENGINE_SPAWN_FAILED: None,
     }
     _check(_lib.lp_session_set_engine_path(_session, os.fsencode(gdb_path)))
-    result = results[_check(_lib.lp_attach(_session, int(pid)), *results)]
-    if result == typedefs.ATTACH_RESULT.SUCCESSFUL:
-        debugcore.mem_file = f"/proc/{int(pid)}/mem"
-    return result
+    return results[_check(_lib.lp_attach(_session, int(pid)), *results)]
 
 
 def create_process(process_path: str, args: str = "", ld_preload_path: str = "", gdb_path: str = utils.get_default_gdb_path()) -> bool:
@@ -3035,10 +3034,7 @@ def create_process(process_path: str, args: str = "", ld_preload_path: str = "",
     """
     _check(_lib.lp_session_set_engine_path(_session, os.fsencode(gdb_path)))
     status = _lib.lp_create_process(_session, os.fsencode(process_path), _encode(args), os.fsencode(ld_preload_path))
-    if _check(status, _Status.ENGINE_ERROR, _Status.ENGINE_SPAWN_FAILED) != _Status.OK:
-        return False
-    debugcore.mem_file = f"/proc/{debugcore.currentpid}/mem"
-    return True
+    return _check(status, _Status.ENGINE_ERROR, _Status.ENGINE_SPAWN_FAILED) == _Status.OK
 
 
 def detach() -> None:
@@ -3788,7 +3784,7 @@ def nop_instruction(start_address: int, length: int) -> bool:
         bool: True if the NOPs have been written successfully, False otherwise
     """
     status = _lib.lp_nop_instruction(_session, start_address, max(length, 0))
-    return _check(status, _Status.INVALID_ARGUMENT, _Status.READ_FAILED, _Status.WRITE_FAILED) == _Status.OK
+    return _check(status, _Status.NOT_ATTACHED, _Status.INVALID_ARGUMENT, _Status.READ_FAILED, _Status.WRITE_FAILED) == _Status.OK
 
 
 def modify_instruction(start_address: int, array_of_bytes: str) -> bool:
@@ -3805,7 +3801,7 @@ def modify_instruction(start_address: int, array_of_bytes: str) -> bool:
     if data is None:
         return False
     status = _lib.lp_modify_instruction(_session, start_address, data, len(data))
-    return _check(status, _Status.READ_FAILED, _Status.WRITE_FAILED) == _Status.OK
+    return _check(status, _Status.NOT_ATTACHED, _Status.READ_FAILED, _Status.WRITE_FAILED) == _Status.OK
 
 
 def restore_instruction(start_address: int) -> bool:
@@ -3817,7 +3813,8 @@ def restore_instruction(start_address: int) -> bool:
     Returns:
         bool: True if the instruction has been restored successfully, False otherwise
     """
-    return _check(_lib.lp_restore_instruction(_session, start_address), _Status.NOT_FOUND, _Status.WRITE_FAILED) == _Status.OK
+    status = _lib.lp_restore_instruction(_session, start_address)
+    return _check(status, _Status.NOT_ATTACHED, _Status.NOT_FOUND, _Status.WRITE_FAILED) == _Status.OK
 
 
 def get_breakpoint_info() -> list[typedefs.tuple_breakpoint_info]:
