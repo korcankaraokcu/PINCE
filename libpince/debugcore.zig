@@ -3415,14 +3415,28 @@ const Gdb = struct {
     fn call(context: *anyopaque, expression: []const u8, variable: *u32, result: *[]const u8) c_int {
         const self: *Gdb = @ptrCast(@alignCast(context));
         var status: c_int = c.LP_OK;
-        const reply = self.ask(&status, 0, null, "call (void*(*)(char*, int)) {s}", .{expression});
+        var reply = self.ask(&status, 0, null, "print ({s})", .{expression});
         defer gpa.free(reply);
+        // GDB doesn't call a function without debug info unless its return type is given.
+        if (std.mem.find(u8, reply, "has unknown return type") != null) {
+            gpa.free(reply);
+            reply = self.ask(&status, 0, null, "print (long){s}", .{expression});
+        }
         if (status != c.LP_OK) return status;
         var match: patterns.Match = .{};
         defer match.deinit();
         if (!patterns.builtin(.convenience_variable).?.search(&match, reply)) return refused(reply);
         variable.* = std.fmt.parseInt(u32, match.group(1).?[1..], 10) catch return c.LP_ENGINE_ERROR;
-        result.* = gpa.dupe(u8, match.group(2).?) catch return c.LP_OUT_OF_MEMORY;
+        var scratch: std.heap.ArenaAllocator = .init(gpa);
+        defer scratch.deinit();
+        var reader: Mi.Reader = .{ .text = reply, .index = @intFromPtr(match.group(2).?.ptr) - @intFromPtr(reply.ptr), .arena = scratch.allocator() };
+        var text: std.ArrayList(u8) = .empty;
+        while (true) {
+            text.appendSlice(scratch.allocator(), reader.string() catch return c.LP_ENGINE_ERROR) catch return c.LP_OUT_OF_MEMORY;
+            if (!std.mem.startsWith(u8, reply[reader.index..], "\r\n~\"")) break;
+            reader.index += 4;
+        }
+        result.* = gpa.dupe(u8, std.mem.trimEnd(u8, text.items, "\n")) catch return c.LP_OUT_OF_MEMORY;
         return c.LP_OK;
     }
 
@@ -3587,22 +3601,29 @@ const Gdb = struct {
         const body = (payload.get("BreakpointTable") orelse return c.LP_ENGINE_ERROR).get("body") orelse return c.LP_ENGINE_ERROR;
         if (body != .list) return c.LP_ENGINE_ERROR;
 
-        const Parent = struct { number: []const u8, kind: []const u8, disp: []const u8, cond: []const u8, times: []const u8 };
+        var entries: std.ArrayList(Mi) = .empty;
+        for (body.list.items) |item| {
+            entries.append(arena, item) catch return c.LP_OUT_OF_MEMORY;
+            const locations = item.get("locations") orelse continue;
+            if (locations == .list) entries.appendSlice(arena, locations.list.items) catch return c.LP_OUT_OF_MEMORY;
+        }
+
+        const Parent = struct { number: []const u8, kind: []const u8, disp: []const u8, enabled: []const u8, cond: []const u8, times: []const u8 };
         var parents: std.ArrayList(Parent) = .empty;
         var examined: lists.Builder(Expression) = .init(3);
         defer examined.deinit();
         var match: patterns.Match = .{};
         defer match.deinit();
-        rows: for (body.list.items) |item| {
+        rows: for (entries.items) |item| {
             if (item != .dict) return c.LP_ENGINE_ERROR;
             var fields: [9][]const u8 = @splat("");
             for (&fields, [_][]const u8{ "number", "type", "disp", "enabled", "addr", "what", "cond", "times", "enable" }) |*field, name| {
                 const found = item.get(name) orelse continue;
                 field.* = if (found == .text) found.text else return c.LP_ENGINE_ERROR;
             }
-            var number, var kind, var disp, const enabled, var address, const what, var cond, var times, const enable = fields;
+            var number, var kind, var disp, var enabled, var address, const what, var cond, var times, const enable = fields;
             if (std.mem.eql(u8, address, "<MULTIPLE>")) {
-                parents.append(arena, .{ .number = number, .kind = kind, .disp = disp, .cond = cond, .times = times }) catch return c.LP_OUT_OF_MEMORY;
+                parents.append(arena, .{ .number = number, .kind = kind, .disp = disp, .enabled = enabled, .cond = cond, .times = times }) catch return c.LP_OUT_OF_MEMORY;
                 continue;
             }
             if (kind.len == 0) {
@@ -3613,6 +3634,7 @@ const Gdb = struct {
                 } else continue :rows;
                 kind = parent.kind;
                 disp = parent.disp;
+                if (!std.mem.eql(u8, parent.enabled, "y")) enabled = parent.enabled;
                 cond = parent.cond;
                 times = parent.times;
             }

@@ -136,6 +136,15 @@ def send_to_pince(contents_send: Any) -> None:
         send_file_handle.write(pack(contents_send))
 
 
+# gdb.execute returns most of the output as escaped GDB/MI records, the console interpreter returns it as readable text.
+def execute_console(command: str) -> str:
+    escaped = command.replace("\\", "\\\\").replace('"', '\\"')
+    try:
+        return gdb.execute(f'interpreter-exec console "{escaped}"', to_string=True)
+    except UnicodeDecodeError as e:
+        return e.object.decode("utf-8", "replace")
+
+
 # Use this function instead of the .gdbinit file
 # If you have to load a .gdbinit file, just load it in this function with command "source"
 def gdbinit() -> None:
@@ -230,7 +239,7 @@ class CLIOutput(gdb.Command):
 
     def invoke(self, argument: str, from_tty: bool) -> None:
         try:
-            contents_send = gdb.execute(argument, from_tty, to_string=True)
+            contents_send = execute_console(argument)
         except Exception as e:
             contents_send = str(e)
         logger.debug(contents_send)
@@ -425,7 +434,7 @@ class GetFrameInfo(gdb.Command):
             return
         max_frame = frame_matches[-1]
         if 0 <= int(frame_number) <= int(max_frame):
-            frame_info = gdb.execute("info frame " + frame_number, from_tty, to_string=True)
+            frame_info = execute_console("info frame " + frame_number)
         else:
             logger.error(f"Frame {frame_number} doesn't exist")
             frame_info = None
@@ -478,7 +487,7 @@ class GetTrackWatchpointInfo(gdb.Command):
         register_info.update(get_segment_registers())
         float_info = get_float_registers()
         try:
-            disas_info = gdb.execute("disas " + previous_pc_address + ",+40", to_string=True).replace("=>", "  ")
+            disas_info = execute_console("disas " + previous_pc_address + ",+40").replace("=>", "  ")
         except Exception:
             disas_info = ""
         watchpoint_dict[current_pc_int] = [count, previous_pc_address, register_info, float_info, disas_info]
@@ -557,18 +566,18 @@ class SearchFunctions(gdb.Command):
         else:
             gdb.execute("set case-sensitive off")
         try:
-            output = gdb.execute("info functions " + expression, to_string=True)
+            output = execute_console("info functions " + expression)
         except Exception:
             logger.exception("An exception occurred while trying to search functions")
             output = ""
         gdb.execute("set case-sensitive auto")
         for line in output.splitlines():
-            non_debugging = INFO_FUNCTIONS_NON_DEBUGGING.search(line)
+            non_debugging = INFO_FUNCTIONS_NON_DEBUGGING.match(line)
             if non_debugging:
                 function_list.append((non_debugging.group(1), non_debugging.group(2)))
             else:
                 if line.endswith(";"):  # defined
-                    function_list.append((None, line[:-1]))
+                    function_list.append((None, line.split("\t", 1)[-1][:-1]))  # 6:\tint main(void);
         send_to_pince(function_list)
 
 
