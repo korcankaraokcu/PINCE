@@ -3727,7 +3727,7 @@ const Gdb = struct {
     fn unmap(context: *anyopaque, address: u64, size: u64, unmapped: *bool) c_int {
         const self: *Gdb = @ptrCast(@alignCast(context));
         var status: c_int = c.LP_OK;
-        var value = self.printed(&status, "p (int)munmap({d}, {d})", .{ address, size });
+        var value = self.printed(&status, "p (int)munmap((void*){d}, {d})", .{ address, size });
         if (status == c.LP_OK and value == null) {
             if (self.owner().libcSymbol("munmap")) |at| value = self.printed(&status, "p ((int(*)(void*, unsigned long)) 0x{x})((void*){d}, {d})", .{ at, address, size });
         }
