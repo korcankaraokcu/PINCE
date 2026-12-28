@@ -2755,6 +2755,7 @@ const Gdb = struct {
     child: std.c.pid_t = 0,
     exited: std.atomic.Value(bool) = .init(true),
     killed: std.atomic.Value(bool) = .init(false),
+    finished: std.atomic.Value(bool) = .init(false),
     closed: std.atomic.Value(bool) = .init(true),
     master: std.c.fd_t = -1,
     wake: [2]std.c.fd_t = .{ -1, -1 },
@@ -2894,6 +2895,7 @@ const Gdb = struct {
             self.child = child;
             self.exited.store(false, .release);
             self.killed.store(false, .release);
+            self.finished.store(false, .release);
             self.closed.store(false, .release);
 
             var terminal: std.c.termios = undefined;
@@ -3013,35 +3015,64 @@ const Gdb = struct {
 
     fn create(context: *anyopaque, path: []const u8, args: []const u8, preload: []const u8) c_int {
         const self: *Gdb = @ptrCast(@alignCast(context));
+        var pid: ?u32 = null;
+        const status = self.launch(path, args, preload, &pid);
+        if (status == c.LP_OK or status == c.LP_ENGINE_ERROR) return status;
+        for (0..100) |_| {
+            if (!self.owner().ready.load(.acquire) or !utils.hasLiveThread(pid orelse return status)) return self.notCreated(path, "");
+            utils.io.sleep(.fromMilliseconds(1), .awake) catch {};
+        }
+        return status;
+    }
+
+    fn launch(self: *Gdb, path: []const u8, args: []const u8, preload: []const u8, pid: *?u32) c_int {
         const session = self.owner();
         var status: c_int = c.LP_OK;
         const file = self.ask(&status, 0, null, "file \"{s}\"", .{path});
         defer gpa.free(file);
         if (status != c.LP_OK) return status;
-        if (failed(file)) {
-            log(c.LP_LOG_ERROR, "create_process", "An error occurred while trying to create process from the file at {s}", .{path});
-            session.detach();
-            return refused(file);
-        }
-        self.run(&status, "starti", .{});
-        if (status == c.LP_OK) _ = lp_wait_for_stop(@ptrCast(session), 0);
-        if (self.findEntry(&status)) |entry| self.run(&status, "tbreak *0x{x}", .{entry}) else self.run(&status, "tbreak _start", .{});
+        if (failed(file)) return self.notCreated(path, file);
+        const started = self.ask(&status, 0, null, "starti", .{});
+        defer gpa.free(started);
+        if (status != c.LP_OK) return status;
+        if (failed(started)) return self.notCreated(path, started);
+        self.waitForCreated(&status);
+        const breakpoint = if (self.findEntry(&status)) |entry| self.ask(&status, 0, null, "tbreak *0x{x}", .{entry}) else self.ask(&status, 0, null, "tbreak _start", .{});
+        defer gpa.free(breakpoint);
+        if (status != c.LP_OK) return status;
+        if (std.mem.find(u8, breakpoint, "=breakpoint-created") == null) return self.notCreated(path, breakpoint);
         self.run(&status, "set args {s}", .{args});
         if (preload.len != 0) self.run(&status, "set exec-wrapper env 'LD_PRELOAD={s}'", .{preload});
         self.run(&status, "run", .{});
-        if (status == c.LP_OK) _ = lp_wait_for_stop(@ptrCast(session), 0);
-        const inferior = self.ask(&status, 0, null, "info inferior", .{});
-        defer gpa.free(inferior);
+        self.waitForCreated(&status);
+        pid.* = self.createdPid(&status);
         if (status != c.LP_OK) return status;
+        status = session.bind(pid.* orelse return self.notCreated(path, ""));
+        return self.adopt(&status);
+    }
+
+    // GDB might never report a stop if the process dies right after it's started.
+    fn waitForCreated(self: *Gdb, status: *c_int) void {
+        while (status.* == c.LP_OK and !lp_wait_for_stop(@ptrCast(self.owner()), 500)) {
+            const pid = self.createdPid(status) orelse return;
+            if (!utils.hasLiveThread(pid)) return;
+        }
+    }
+
+    fn createdPid(self: *Gdb, status: *c_int) ?u32 {
+        const inferior = self.ask(status, 0, null, "info inferior", .{});
+        defer gpa.free(inferior);
+        if (status.* != c.LP_OK) return null;
         var match: patterns.Match = .{};
         defer match.deinit();
-        const pid = if (patterns.builtin(.inferior_pid).?.search(&match, inferior)) std.fmt.parseInt(u32, match.group(1).?, 10) catch null else null;
-        status = session.bind(pid orelse {
-            log(c.LP_LOG_ERROR, "create_process", "Failed to get inferior pid while creating process!", .{});
-            session.detach();
-            return c.LP_ENGINE_ERROR;
-        });
-        return self.adopt(&status);
+        return if (patterns.builtin(.inferior_pid).?.search(&match, inferior)) std.fmt.parseInt(u32, match.group(1).?, 10) catch null else null;
+    }
+
+    fn notCreated(self: *Gdb, path: []const u8, reply: []const u8) c_int {
+        if (!self.owner().ready.load(.acquire) and !self.finished.load(.acquire)) return c.LP_ENGINE_NOT_INITIALIZED;
+        log(c.LP_LOG_ERROR, "create_process", "An error occurred while trying to create process from the file at {s}", .{path});
+        self.owner().detach();
+        return refused(reply);
     }
 
     fn adopt(self: *Gdb, status: *c_int) c_int {
@@ -4651,6 +4682,7 @@ const Gdb = struct {
             }
         }
         const pid = session.inferior_pid.load(.acquire);
+        if (ending == error.Exited) self.finished.store(true, .release);
         if (ending != error.Closed) session.detach();
         if (self.swapOutput(null)) |old| gpa.free(old);
         if (pid != -1) session.events.push(.{ .kind = c.LP_EVENT_PROCESS_EXITED, .pid = std.math.cast(u32, pid) orelse 0 });
@@ -4676,6 +4708,7 @@ const Gdb = struct {
             const stop = match.group(1) orelse "";
             if (std.mem.startsWith(u8, stop, "stopped,reason=\"exited")) {
                 const pid = session.inferior_pid.load(.acquire);
+                self.finished.store(true, .release);
                 session.detach();
                 log(c.LP_LOG_INFO, "check_inferior_status", "Process terminated (PID: {d})", .{pid});
                 session.events.push(.{ .kind = c.LP_EVENT_PROCESS_EXITED, .pid = std.math.cast(u32, pid) orelse 0 });
