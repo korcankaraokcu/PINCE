@@ -1260,17 +1260,16 @@ export fn lp_modify_instruction(handle: ?*c.lp_session, address: u64, data: ?*co
 
 export fn lp_restore_instruction(handle: ?*c.lp_session, address: u64) c_int {
     const session: *Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
-    const original = taken: {
-        session.edit_lock.lockUncancelable(utils.io);
-        defer session.edit_lock.unlock(utils.io);
-        const current = session.identity();
-        for (session.edits.items, 0..) |entry, index| {
-            if (entry.address == address and std.meta.eql(entry.identity, current)) break :taken session.edits.orderedRemove(index).original;
-        }
-        return c.LP_NOT_FOUND;
-    };
-    defer gpa.free(original);
-    return session.patch("restore_instruction", address, original);
+    session.edit_lock.lockUncancelable(utils.io);
+    defer session.edit_lock.unlock(utils.io);
+    const current = session.identity();
+    for (session.edits.items, 0..) |entry, index| {
+        if (entry.address != address or !std.meta.eql(entry.identity, current)) continue;
+        const status = session.patch("restore_instruction", address, entry.original);
+        if (status == c.LP_OK) gpa.free(session.edits.orderedRemove(index).original);
+        return status;
+    }
+    return c.LP_NOT_FOUND;
 }
 
 export fn lp_modified_instructions(handle: ?*c.lp_session, out_list: ?*?*c.lp_list) c_int {
