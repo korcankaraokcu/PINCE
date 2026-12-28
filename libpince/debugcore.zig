@@ -35,7 +35,6 @@ const File = std.Io.File;
 const gpa = std.heap.c_allocator;
 
 extern "c" fn forkpty(amaster: *c_int, name: ?[*]u8, termp: ?*const std.c.termios, winp: ?*const std.posix.winsize) std.c.pid_t;
-extern "c" fn system(command: [*:0]const u8) c_int;
 
 const async_output: u8 = 1 << 0;
 const command_output: u8 = 1 << 1;
@@ -1275,17 +1274,12 @@ pub export fn lp_interrupt(handle: ?*c.lp_session, stop_reason: c_int) c_int {
         const status = session.act(.interrupt);
         if (status != c.LP_OK and status != c.LP_ENGINE_ERROR) return status;
     } else if (session.inferior_status.load(.acquire) != c.LP_INFERIOR_UNKNOWN) {
-        var number: []const u8 = signal;
-        for (0..3) |_| {
-            if (number.len == 0) break;
-            number = number[@min(number.len, std.unicode.utf8ByteSequenceLength(number[0]) catch 1)..];
-        }
-        const numeric = number.len != 0 and for (number) |char| {
-            if (!std.ascii.isDigit(char)) break false;
-        } else true;
-        const line = (if (numeric) gpa.print("kill -{s} {d}\x00", .{ number, pid }) else gpa.print("kill -s {s} {d}\x00", .{ signal, pid })) catch return c.LP_OUT_OF_MEMORY;
-        defer gpa.free(line);
-        _ = system(line[0 .. line.len - 1 :0]);
+        const name = std.mem.cutPrefix(u8, signal, "SIG") orelse signal;
+        const number: std.c.SIG = std.meta.stringToEnum(std.c.SIG, name) orelse @fromBackingInt(std.fmt.parseInt(u32, name, 10) catch unknown: {
+            log(c.LP_LOG_ERROR, "interrupt_inferior", "Unknown interrupt signal {s}", .{signal});
+            break :unknown 0;
+        });
+        _ = std.c.kill(@intCast(pid), number);
     }
     const stopped = lp_wait_for_stop(handle, 1000);
     session.stop_reason.store(stop_reason, .release);
