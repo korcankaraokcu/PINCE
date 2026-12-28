@@ -125,8 +125,9 @@ pub const Session = struct {
         }
         self.forget();
         self.inferior_status.store(c.LP_INFERIOR_UNKNOWN, .release);
-        self.backend.vtable.close(self.backend.context);
+        const killed = self.backend.vtable.close(self.backend.context);
         if (old == -1) return;
+        if (killed) if (std.Thread.spawn(.{}, cleanAfterGdb, .{@as(std.c.pid_t, @intCast(old))})) |thread| thread.join() else |_| {};
         _ = utils.lp_path_delete(c.LP_PATH_IPC_DIR, @intCast(old));
         log(c.LP_LOG_INFO, "detach", "Detached from the process with PID: {d}", .{old});
     }
@@ -660,7 +661,7 @@ export fn lp_session_create(out_session: ?*?*c.lp_session) c_int {
 
 export fn lp_session_destroy(handle: ?*c.lp_session) void {
     const session: *Session = @ptrCast(@alignCast(handle orelse return));
-    session.backend.vtable.close(session.backend.context);
+    _ = session.backend.vtable.close(session.backend.context);
     session.backend.vtable.deinit(session.backend.context);
     if (session.engine_path) |path| gpa.free(path);
     if (session.interrupt_signal) |signal| gpa.free(signal);
@@ -1134,6 +1135,56 @@ export fn lp_can_attach(pid: u32) bool {
     _ = std.c.ptrace(std.os.linux.PTRACE.DETACH, @bitCast(pid), null, null);
     utils.io.sleep(.fromMilliseconds(10), .awake) catch {};
     return true;
+}
+
+// GDB can't take its hardware breakpoints back if it crashes or gets killed.
+// They stay in the debug registers of the threads and the process dies of SIGTRAP at the next hit.
+// The same happens with hits and steps GDB hasn't seen yet and a SIGSTOP it has sent would freeze the process.
+// Has to run in its own thread, if something doesn't stop in time then Linux lets go of it once this thread ends.
+fn cleanAfterGdb(pid: std.c.pid_t) void {
+    const PTRACE = std.os.linux.PTRACE;
+    const SIG = std.os.linux.SIG;
+    const wait_all = 0x40000000;
+    const dr7_offset = 904;
+    var path: [40]u8 = undefined;
+    var threads = Dir.cwd().openDir(utils.io, std.mem.print(&path, "/proc/{d}/task", .{pid}) catch unreachable, .{ .iterate = true }) catch return;
+    defer threads.close(utils.io);
+    var held: std.ArrayList(std.c.pid_t) = .empty;
+    defer held.deinit(gpa);
+    var entries = threads.iterate();
+    while (entries.next(utils.io) catch null) |entry| {
+        const id = std.fmt.parseInt(std.c.pid_t, entry.name, 10) catch continue;
+        held.ensureUnusedCapacity(gpa, 1) catch break;
+        if (std.c.ptrace(PTRACE.SEIZE, id, null, null) == -1) continue;
+        _ = std.c.ptrace(PTRACE.INTERRUPT, id, null, null);
+        held.appendAssumeCapacity(id);
+    }
+    _ = std.c.kill(pid, .CONT);
+    const deadline = std.Io.Clock.awake.now(utils.io).nanoseconds + std.time.ns_per_s;
+    for (held.items) |id| {
+        var signal: u32 = 0;
+        while (true) {
+            var status: c_int = 0;
+            while (std.c.waitpid(id, &status, std.c.W.NOHANG | wait_all) == 0 and std.Io.Clock.awake.now(utils.io).nanoseconds < deadline) {
+                utils.io.sleep(.fromMicroseconds(100), .awake) catch {};
+            }
+            signal = @as(u32, @bitCast(status)) >> 8;
+            _ = std.c.ptrace(PTRACE.POKEUSER, id, @ptrFromInt(dr7_offset), null);
+            if (signal <= 0xff or !trapPending(id)) break;
+            _ = std.c.ptrace(PTRACE.CONT, id, null, null);
+        }
+        if (signal > 0xff or signal == @backingInt(SIG.TRAP) or signal == @backingInt(SIG.STOP)) signal = 0;
+        _ = std.c.ptrace(PTRACE.DETACH, id, null, @ptrFromInt(signal));
+    }
+}
+
+fn trapPending(id: std.c.pid_t) bool {
+    const Range = extern struct { offset: u64 = 0, flags: u32 = 0, count: i32 };
+    var pending: [32]std.os.linux.siginfo_t = undefined;
+    var range: Range = .{ .count = pending.len };
+    const count = std.c.ptrace(std.os.linux.PTRACE.PEEKSIGINFO, id, &range, &pending);
+    for (pending[0..@intCast(@max(0, count))]) |info| if (info.signo == .TRAP) return true;
+    return false;
 }
 
 pub export fn lp_interrupt(handle: ?*c.lp_session, stop_reason: c_int) c_int {
@@ -2235,7 +2286,7 @@ const DebugBackend = struct {
 
     const VTable = struct {
         start: *const fn (context: *anyopaque, path: []const u8) c_int,
-        close: *const fn (context: *anyopaque) void,
+        close: *const fn (context: *anyopaque) bool,
         deinit: *const fn (context: *anyopaque) void,
         command: *const fn (context: *anyopaque, text: []const u8, flags: u32, payload: ?[]const u8, reply: *[]const u8) c_int,
         setLogging: *const fn (context: *anyopaque, enabled: bool) c_int,
@@ -2703,6 +2754,7 @@ const Events = struct {
 const Gdb = struct {
     child: std.c.pid_t = 0,
     exited: std.atomic.Value(bool) = .init(true),
+    killed: std.atomic.Value(bool) = .init(false),
     closed: std.atomic.Value(bool) = .init(true),
     master: std.c.fd_t = -1,
     wake: [2]std.c.fd_t = .{ -1, -1 },
@@ -2770,7 +2822,7 @@ const Gdb = struct {
     fn start(context: *anyopaque, path: []const u8) c_int {
         const self: *Gdb = @ptrCast(@alignCast(context));
         const session = self.owner();
-        close(self);
+        _ = close(self);
         if (self.reader) |thread| thread.join();
         self.reader = null;
         {
@@ -2841,6 +2893,7 @@ const Gdb = struct {
             }
             self.child = child;
             self.exited.store(false, .release);
+            self.killed.store(false, .release);
             self.closed.store(false, .release);
 
             var terminal: std.c.termios = undefined;
@@ -2865,17 +2918,24 @@ const Gdb = struct {
         return status;
     }
 
-    fn close(context: *anyopaque) void {
+    fn close(context: *anyopaque) bool {
         const self: *Gdb = @ptrCast(@alignCast(context));
-        if (self.closed.swap(true, .acq_rel)) return;
+        if (self.closed.swap(true, .acq_rel)) return false;
         _ = std.c.write(self.wake[1], "x", 1);
-        utils.io.sleep(.fromMilliseconds(100), .awake) catch {};
-        for ([_]std.c.SIG{ .HUP, .CONT, .INT, .KILL }) |signal| {
-            if (!self.alive()) return;
+        if (!self.ends()) for ([_]std.c.SIG{ .HUP, .CONT, .INT, .KILL }) |signal| {
             _ = std.c.kill(self.child, signal);
-            utils.io.sleep(.fromMilliseconds(100), .awake) catch {};
+            if (self.ends()) break;
+        };
+        return self.killed.load(.acquire);
+    }
+
+    fn ends(self: *Gdb) bool {
+        const deadline = std.Io.Clock.awake.now(utils.io).nanoseconds + 100 * std.time.ns_per_ms;
+        while (self.alive()) {
+            if (std.Io.Clock.awake.now(utils.io).nanoseconds >= deadline) return false;
+            utils.io.sleep(.fromMilliseconds(1), .awake) catch {};
         }
-        _ = self.alive();
+        return true;
     }
 
     fn deinit(context: *anyopaque) void {
@@ -4760,7 +4820,9 @@ const Gdb = struct {
     fn alive(self: *Gdb) bool {
         if (self.exited.load(.acquire)) return false;
         var status: c_int = undefined;
-        if (std.c.waitpid(self.child, &status, std.c.W.NOHANG) == 0) return true;
+        const ended = std.c.waitpid(self.child, &status, std.c.W.NOHANG);
+        if (ended == 0) return true;
+        if (ended == self.child and std.c.W.IFSIGNALED(@bitCast(status))) self.killed.store(true, .release);
         self.exited.store(true, .release);
         return false;
     }
