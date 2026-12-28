@@ -68,6 +68,7 @@ pub const Session = struct {
     inferior_status: std.atomic.Value(c_int) = .init(c.LP_INFERIOR_UNKNOWN),
     reported_status: std.atomic.Value(c_int) = .init(c.LP_INFERIOR_UNKNOWN),
     stop_reason: std.atomic.Value(c_int) = .init(c.LP_STOP_UNKNOWN),
+    interrupt_reason: std.atomic.Value(c_int) = .init(c.LP_STOP_DEBUG),
     driving: std.atomic.Value(bool) = .init(false),
     output_mode: std.atomic.Value(u8) = .init(async_output | command_output | command_info),
     events: Events = .{},
@@ -1232,6 +1233,8 @@ pub export fn lp_interrupt(handle: ?*c.lp_session, stop_reason: c_int) c_int {
         break :signal gpa.dupe(u8, session.interrupt_signal orelse "SIGINT") catch return c.LP_OUT_OF_MEMORY;
     };
     defer gpa.free(signal);
+    session.interrupt_reason.store(stop_reason, .release);
+    defer session.interrupt_reason.store(c.LP_STOP_DEBUG, .release);
     if (std.mem.eql(u8, signal, "SIGINT")) {
         const status = session.act(.interrupt);
         if (status != c.LP_OK and status != c.LP_ENGINE_ERROR) return status;
@@ -4779,13 +4782,13 @@ const Gdb = struct {
         }
         const status: c_int = if ((last orelse return).len == 0) c.LP_INFERIOR_RUNNING else c.LP_INFERIOR_STOPPED;
         if (status == c.LP_INFERIOR_STOPPED) {
-            session.stop_reason.store(c.LP_STOP_DEBUG, .release);
+            session.stop_reason.store(session.interrupt_reason.load(.acquire), .release);
             const number = if (patterns.builtin(.breakpoint_number).?.search(&match, last.?)) std.fmt.parseInt(u32, match.group(1).?, 10) catch null else null;
             session.tracking.store(if (number) |found| session.onHit(found) != c.LP_ON_HIT_BREAK else false, .release);
         }
         if (session.inferior_status.swap(status, .acq_rel) == status or session.tracking.load(.acquire) or session.driving.load(.acquire)) return;
         session.reported_status.store(status, .release);
-        session.events.push(.{ .kind = c.LP_EVENT_STATUS_CHANGED, .status = @intCast(status), .stop_reason = @intCast(session.stop_reason.load(.acquire)) });
+        session.events.push(.{ .kind = c.LP_EVENT_STATUS_CHANGED, .status = @intCast(status), .stop_reason = @bitCast(session.stop_reason.load(.acquire)) });
     }
 
     fn expect(self: *Gdb, needle: []const u8, timeout_ms: c_int) Ending![]const u8 {
