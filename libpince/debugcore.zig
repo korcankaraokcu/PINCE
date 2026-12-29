@@ -3382,6 +3382,8 @@ const Gdb = struct {
         const self: *Gdb = @ptrCast(@alignCast(context));
         var status: c_int = c.LP_OK;
         self.run(&status, "set ${s}={s}", .{ name, value });
+        // GDB can select the caller's frame if rsp or rip changes, the next edit would be written to the stack then.
+        if (self.owner().inferior_status.load(.acquire) == c.LP_INFERIOR_STOPPED) self.run(&status, "select-frame 0", .{});
         return status;
     }
 
@@ -4373,8 +4375,9 @@ const Gdb = struct {
                     if (patterns.builtin(.breakpoint_number).?.search(&match, reply)) found = std.fmt.parseInt(u32, match.group(1).?, 10) catch null;
                     const number = found orelse return null;
                     for ([_][]const u8{ "rcx", "rdx", "r8", "r9" }, 0..) |name, index| parked.gdb.run(outcome, "set ${s}=0x{x}", .{ name, if (index < args.len) args[index] else 0 });
-                    parked.gdb.run(outcome, "set $rsp=0x{x}", .{at});
+                    // !! rip HAS to come BEFORE rsp as GDB can select the caller's frame if rsp changes !!
                     parked.gdb.run(outcome, "set $rip=0x{x}", .{func});
+                    parked.gdb.run(outcome, "set $rsp=0x{x}", .{at});
                     if (outcome.* != c.LP_OK) return null;
                     _ = lp_continue(@ptrCast(parked.session));
                     _ = lp_wait_for_stop(@ptrCast(parked.session), 10000);
@@ -4544,8 +4547,8 @@ const Gdb = struct {
                 if (patterns.builtin(.breakpoint_number).?.search(&match, reply)) found = std.fmt.parseInt(u32, match.group(1).?, 10) catch null;
                 const number = found orelse return 0;
                 for (regs) |registered| pe.gdb.run(outcome, "set ${s}=0x{x}", .{ registered.name, registered.value });
-                pe.gdb.run(outcome, "set ${s}=0x{x}", .{ pe.stack, frame });
                 pe.gdb.run(outcome, "set ${s}=0x{x}", .{ pe.counter, func });
+                pe.gdb.run(outcome, "set ${s}=0x{x}", .{ pe.stack, frame });
                 if (outcome.* != c.LP_OK) return 0;
                 _ = lp_continue(@ptrCast(pe.session));
                 _ = lp_wait_for_stop(@ptrCast(pe.session), 10000);
