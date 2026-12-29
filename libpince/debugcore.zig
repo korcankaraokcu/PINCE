@@ -573,6 +573,7 @@ pub const Session = struct {
         defer self.proceed(running);
         if (size == 0) return c.LP_INVALID_ARGUMENT;
         var address: u64 = 0;
+        var from_wine = false;
         const status = if (!executable) self.backend.vtable.allocate(self.backend.context, size, &address) else mapped: {
             if (near == 0) break :mapped self.backend.vtable.map(self.backend.context, 0, size, false, &address);
             const page: i128 = @intCast(std.heap.pageSize());
@@ -618,6 +619,7 @@ pub const Session = struct {
                 mapped = self.backend.vtable.map(self.backend.context, std.math.cast(u64, candidate) orelse continue, size, true, &address);
                 if (mapped != c.LP_OK or address == candidate) break :mapped mapped;
             }
+            if (self.arch_bits == 64) from_wine = self.backend.vtable.mapWine(self.backend.context, near, size, &address) == c.LP_OK;
             break :mapped c.LP_OK;
         };
         if (status != c.LP_OK and status != c.LP_ALLOCATION_FAILED) return status;
@@ -630,7 +632,7 @@ pub const Session = struct {
             self.allocation_lock.lockUncancelable(utils.io);
             defer self.allocation_lock.unlock(utils.io);
             const records = if (executable) &self.caves else &self.allocations;
-            const record: Allocation = .{ .name = owned, .address = address, .size = size, .identity = self.identity() };
+            const record: Allocation = .{ .name = owned, .address = address, .size = size, .identity = self.identity(), .from_wine = from_wine };
             for (records.items) |*entry| {
                 if (!std.mem.eql(u8, entry.name, name)) continue;
                 gpa.free(entry.name);
@@ -677,7 +679,13 @@ pub const Session = struct {
             return c.LP_PERMISSION_DENIED;
         }
         var unmapped = true;
-        const status = if (executable) self.backend.vtable.unmap(self.backend.context, record.address, record.size, &unmapped) else self.backend.vtable.release(self.backend.context, record.address);
+        var address = record.address;
+        const status = if (!executable)
+            self.backend.vtable.release(self.backend.context, address)
+        else if (record.from_wine)
+            self.backend.vtable.mapWine(self.backend.context, 0, 0, &address)
+        else
+            self.backend.vtable.unmap(self.backend.context, address, record.size, &unmapped);
         if (status == c.LP_ENGINE_ERROR) log(c.LP_LOG_ERROR, scope, "Failed to free {s} '{s}' at 0x{x}", .{ noun, name, record.address });
         if (status != c.LP_OK) return status;
         {
@@ -2418,6 +2426,7 @@ const DebugBackend = struct {
         release: *const fn (context: *anyopaque, address: u64) c_int,
         map: *const fn (context: *anyopaque, address: u64, size: u64, fixed: bool, mapped: *u64) c_int,
         unmap: *const fn (context: *anyopaque, address: u64, size: u64, unmapped: *bool) c_int,
+        mapWine: *const fn (context: *anyopaque, near: u64, size: u64, address: *u64) c_int,
         injectSo: *const fn (context: *anyopaque, path: [:0]const u8) c_int,
         injectDll: *const fn (context: *anyopaque, path: [:0]const u8) c_int,
     };
@@ -2521,10 +2530,10 @@ const Edit = struct {
 const OnHit = struct { number: u32, on_hit: u8 };
 const Chain = struct { len: usize, numbers: [4]u32 };
 const Placement = enum { hardware, software, write, read, access };
-const Allocation = struct { name: []u8, address: u64, size: u64, identity: ?Identity };
+const Allocation = struct { name: []u8, address: u64, size: u64, identity: ?Identity, from_wine: bool };
 const LibcSymbol = struct { name: []u8, address: u64 };
 
-const libc_patterns = [_][*:0]const u8{ "^libc\\.so", "^libc-[\\d.]+\\.so", "libc\\.musl", "ld-musl" };
+const libc_patterns = [_][*:0]const u8{ "^libc\\.so", "^libc-[\\d.]+\\.so", "libc\\.musl", "ld-musl", "^ntdll\\.so$" };
 
 const general_64 = [_][]const u8{ "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "rip", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15" };
 const general_32 = [_][]const u8{ "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "eip" };
@@ -2913,6 +2922,7 @@ const Gdb = struct {
         .release = release,
         .map = map,
         .unmap = unmap,
+        .mapWine = mapWine,
         .injectSo = injectSo,
         .injectDll = injectDll,
     };
@@ -3961,6 +3971,25 @@ const Gdb = struct {
         defer if (value) |text| gpa.free(text);
         if (status != c.LP_OK) return status;
         return if (value == null) c.LP_ENGINE_ERROR else c.LP_OK;
+    }
+
+    // Wine can reserve everything near the EXE for itself, then we have to get the memory from Wine. If size is 0, this frees it.
+    fn mapWine(context: *anyopaque, near: u64, size: u64, address: *u64) c_int {
+        const self: *Gdb = @ptrCast(@alignCast(context));
+        const session = self.owner();
+        const function = session.libcSymbol(if (size == 0) "NtFreeVirtualMemory" else "NtAllocateVirtualMemoryEx") orelse return c.LP_ENGINE_ERROR;
+        var arguments: u64 = 0;
+        var status = map(context, 0, 0x1000, false, &arguments);
+        if (arguments == 0) return c.LP_ENGINE_ERROR;
+        // Address and size, MEM_EXTENDED_PARAMETER and the MEM_ADDRESS_REQUIREMENTS it points to.
+        const block = [_]u64{ address.*, size, 1, arguments + 32, (near -| 0x70000000) & ~@as(u64, 0xffff), (near +| 0x70000000) | 0xffff, 0 };
+        if (session.write(arguments, std.mem.asBytes(&block)) != c.LP_OK) return c.LP_ENGINE_ERROR;
+        // If there's no result, another thread stopped the program during the call and Wine still needs the arguments when it continues.
+        const result = self.printedHex(&status, "p/x ((int(*)(long, long, long, int, int, long, int)) 0x{x})(-1, {d}, {d}, {d}, 0x40, {d}, 1)", .{ function, arguments, arguments + 8, @as(u32, if (size == 0) 0x8000 else 0x3000), arguments + 16 }) orelse return c.LP_ENGINE_ERROR;
+        status = if (result == 0) session.read(arguments, std.mem.asBytes(address)) else c.LP_ENGINE_ERROR;
+        var unmapped = true;
+        _ = unmap(context, arguments, 0x1000, &unmapped);
+        return status;
     }
 
     fn map(context: *anyopaque, address: u64, size: u64, fixed: bool, mapped: *u64) c_int {
