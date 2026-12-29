@@ -16,11 +16,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 """
 
 from PyQt6.QtGui import QKeyEvent, QWheelEvent
-from PyQt6.QtWidgets import QTableView, QAbstractItemView, QWidget, QStyledItemDelegate
-from PyQt6.QtCore import QItemSelectionModel, QModelIndex, Qt, pyqtSignal
+from PyQt6.QtWidgets import QTableView, QAbstractItemView, QMessageBox, QWidget, QStyledItemDelegate
+from PyQt6.QtCore import QItemSelectionModel, QModelIndex, Qt, QTimer, pyqtSignal
 from GUI.ItemDelegates.HexDelegate import HexDelegate
 from GUI.AbstractTableModels.HexModel import HexModel
 from libpince import utils, debugcore, typedefs
+from tr.tr import TranslationConstants as tr
 
 
 class HexView(QTableView):
@@ -98,5 +99,8 @@ class HexView(QTableView):
                 data = "0" + data
         elif len(data.encode("utf-8")) != 1:  # an ASCII cell holds one byte so we ignore multi-byte input.
             return
-        debugcore.write_memory(address, self.write_type, data)
-        model.update_index(index, data)
+        if debugcore.write_memory(address, self.write_type, data, force=True):
+            model.update_index(index, data)
+        else:
+            # The editor is still open here, a message box would close it a second time.
+            QTimer.singleShot(0, lambda: QMessageBox.information(self, tr.ERROR, tr.WRITE_MEMORY_FAILED.format(hex(address))))

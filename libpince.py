@@ -2515,6 +2515,7 @@ _signatures = {
     "lp_read_pointer_chain": (c_int, c_void_p, c_char_p, POINTER(c_int64), c_size_t, POINTER(c_uint64), POINTER(c_size_t)),
     "lp_is_address_static": (c_bool, c_void_p, _Clamped),
     "lp_write_bytes": (c_int, c_void_p, _Clamped, c_void_p, c_size_t),
+    "lp_force_write_bytes": (c_int, c_void_p, _Clamped, c_void_p, c_size_t),
     "lp_protect_memory": (c_int, c_void_p, _Clamped, _Clamped, c_uint32),
     "lp_allocate": (c_int, c_void_p, _Clamped, c_char_p, POINTER(c_uint64), c_char_p, c_size_t, POINTER(c_size_t)),
     "lp_free": (c_int, c_void_p, c_char_p),
@@ -3310,7 +3311,8 @@ def write_memory(
     address: str | int,
     value_type: typedefs.ValueType,
     value: str | int | float | bytes | bytearray | memoryview | list[int],
-) -> None:
+    force: bool = False,
+) -> bool:
     """Sets the given value to the given address
 
     If any errors occurs while setting value to the according address, it'll be ignored but the information about
@@ -3320,6 +3322,11 @@ def write_memory(
         address (str, int): Can be a hex string or an integer
         value_type (typedefs.ValueType): Determines how the value is encoded
         value (str, int, float, bytes, bytearray, memoryview, list): The value that'll be written to the given address
+        force (bool): If True, memory that isn't writable is made writable first and stays that way
+            A running process is paused for a moment to do that
+
+    Returns:
+        bool: True if the value has been written successfully, False otherwise
 
     Notes:
         TODO: Implement a mem_handle parameter for optimization, check read_memory for an example
@@ -3327,32 +3334,32 @@ def write_memory(
         You have to reopen the file to continue writing
     """
     if not isinstance(value_type, typedefs.ValueType):
-        return
+        return False
     if not type(address) == int:
         try:
             address = int(address, 0)
         except Exception:
-            return
+            return False
+    write_bytes = _lib.lp_force_write_bytes if force else _lib.lp_write_bytes
     if isinstance(value_type, typedefs.BitFieldValueType):
         value = value_type.parse(str(value))
         if value is None:
-            return
+            return False
         current = ctypes.create_string_buffer(value_type.read_size)
         if _check(_lib.lp_read_bytes(_session, address, current, len(current)), _Status.NOT_ATTACHED, _Status.READ_FAILED) != _Status.OK:
-            return
+            return False
         write_data = value_type.encode_into(current.raw, value)
-        _check(_lib.lp_write_bytes(_session, address, write_data, len(write_data)), _Status.NOT_ATTACHED, _Status.WRITE_FAILED)
-        return
+        return _check(write_bytes(_session, address, write_data, len(write_data)), _Status.NOT_ATTACHED, _Status.WRITE_FAILED) == _Status.OK
     try:
         write_data = value_type.encode(value)
     except (struct.error, OverflowError, TypeError, ValueError):
         logger.error(f"Failed to encode value {value!r} as {value_type.text()}")
-        return
+        return False
     if write_data is None:
-        return
+        return False
     # Refer to TODO (read/write error output)
     # print("Can't access the memory at address " + hex(address) + " or offset " + hex(address + len(write_data)))
-    _check(_lib.lp_write_bytes(_session, address, write_data, len(write_data)), _Status.NOT_ATTACHED, _Status.WRITE_FAILED)
+    return _check(write_bytes(_session, address, write_data, len(write_data)), _Status.NOT_ATTACHED, _Status.WRITE_FAILED) == _Status.OK
 
 
 def aob_scan(

@@ -137,5 +137,7 @@ class HexEditDialog(QDialog, Ui_Dialog):
         if parsed is None:
             QMessageBox.information(self, tr.ERROR, tr.PARSE_ERROR)
             return
-        debugcore.write_memory(address, self._byte_array_type, parsed)
+        if not debugcore.write_memory(address, self._byte_array_type, parsed, force=True):
+            QMessageBox.information(self, tr.ERROR, tr.WRITE_MEMORY_FAILED.format(address))
+            return
         super().accept()

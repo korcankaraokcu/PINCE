@@ -1938,6 +1938,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 QMessageBox.information(self, tr.ERROR, tr.PARSE_ERROR)
                 return
             length_changed = False
+            failed_addresses = []
             for row, parsed_value in parsed_rows:
                 address = self._resolved_address(row)
                 vt: typedefs.ValueType = row.data(TYPE_COL, Qt.ItemDataRole.UserRole)
@@ -1948,10 +1949,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                     row.setText(TYPE_COL, vt.text())
                 frozen: typedefs.Frozen = row.data(FROZEN_COL, Qt.ItemDataRole.UserRole)
                 frozen.value = parsed_value
-                debugcore.write_memory(address, vt, parsed_value)
+                if not debugcore.write_memory(address, vt, parsed_value, force=True):
+                    failed_addresses.append(address)
             self.update_address_table()
             if length_changed:
                 self.mark_address_tree_changed()
+            if failed_addresses:
+                QMessageBox.information(self, tr.ERROR, tr.WRITE_MEMORY_FAILED.format(", ".join(failed_addresses)))
 
     def treeWidget_AddressTable_edit_desc(self) -> None:
         row = guiutils.get_current_item(self.treeWidget_AddressTable)

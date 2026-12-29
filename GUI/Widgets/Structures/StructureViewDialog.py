@@ -127,7 +127,8 @@ class StructureViewDialog(QDialog, Ui_Dialog):
             if parsed is None:
                 QMessageBox.warning(self, tr.ERROR, tr.PARSE_ERROR)
                 return
-            debugcore.write_memory(addr, member.value_type, parsed)
+            if not debugcore.write_memory(addr, member.value_type, parsed, force=True):
+                QMessageBox.information(self, tr.ERROR, tr.WRITE_MEMORY_FAILED.format(hex(addr)))
             self._refresh_single(item, member, addr)
 
     def _refresh_single(self, item: QTreeWidgetItem, member: typedefs.StructureMember, addr: int) -> None:
