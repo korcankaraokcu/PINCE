@@ -82,7 +82,7 @@ class Ui_MainWindow(object):
 "# then round up to the next instruction boundary so we don\'t leave a partial\n"
 "# instruction at target after patching.\n"
 "probe = read_bytes(target, len(jump_to_cave) + 15)\n"
-"stolen_size = utils.instruction_aligned_size(probe, len(jump_to_cave), debugcore.inferior_arch)\n"
+"stolen_size = utils.instruction_aligned_size(probe, len(jump_to_cave), debugcore.get_code_arch(target))\n"
 "if stolen_size == 0:\n"
 "    dealloc_cave(\"engine_code_cave\")\n"
 "    raise RuntimeError(\"Could not align stolen bytes to an instruction boundary\")\n"

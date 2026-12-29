@@ -29,7 +29,7 @@ class EditInstructionDialog(QDialog, Ui_Dialog):
         bytes_aob = self.lineEdit_Bytes.text()
         if typedefs.ByteArrayValueType().parse(bytes_aob):
             address = utils.safe_str_to_int(self.lineEdit_Address.text(), 0)
-            instruction = utils.disassemble(bytes_aob, address, debugcore.inferior_arch)
+            instruction = utils.disassemble(bytes_aob, address, debugcore.get_code_arch(address))
             if instruction:
                 self.set_valid(True)
                 self.lineEdit_Instruction.setText(instruction)
@@ -40,7 +40,7 @@ class EditInstructionDialog(QDialog, Ui_Dialog):
     def lineEdit_Instruction_text_edited(self) -> None:
         instruction = self.lineEdit_Instruction.text()
         address = utils.safe_str_to_int(self.lineEdit_Address.text(), 0)
-        result = utils.assemble(instruction, address, debugcore.inferior_arch)
+        result = utils.assemble(instruction, address, debugcore.get_code_arch(address))
         if result and result[0]:
             byte_list = result[0]
             self.set_valid(True)

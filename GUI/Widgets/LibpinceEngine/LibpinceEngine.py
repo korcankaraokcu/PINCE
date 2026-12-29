@@ -181,12 +181,14 @@ class LibpinceScriptApi:
 
     def assemble(self, instructions: str, address: int | str = 0) -> bytes:
         """Assemble instructions at address and return bytes."""
-        result = utils.assemble(str(instructions), self.address(address) if address else 0, debugcore.inferior_arch)
+        address = self.address(address) if address else 0
+        result = utils.assemble(str(instructions), address, debugcore.get_code_arch(address))
         return bytes(result[0]) if result else b""
 
     def disassemble_bytes(self, data: BytesLike, address: int | str = 0) -> str | None:
         """Disassemble bytes and return a semicolon-separated instruction string."""
-        return utils.disassemble(self._bytes(data).hex(" "), self.address(address) if address else 0, debugcore.inferior_arch)
+        address = self.address(address) if address else 0
+        return utils.disassemble(self._bytes(data).hex(" "), address, debugcore.get_code_arch(address))
 
     def module_base(self, name: str) -> int | None:
         """Return a module's logical load base by basename or full path when ambiguous."""

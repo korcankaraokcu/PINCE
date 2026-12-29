@@ -2444,9 +2444,9 @@ def _x86_arch(inferior_arch: int) -> _Arch:
     return _Arch(_ISA_X86, 64 if inferior_arch == typedefs.INFERIOR_ARCH.ARCH_64 else 32, typedefs.ENDIANNESS.LITTLE, 0)
 
 
-def _arch_of(function: Callable, target: int | c_void_p) -> int:
+def _arch_of(function: Callable, *target: int | c_void_p) -> int:
     arch = _Arch()
-    if function(target, byref(arch)) != _Status.OK:
+    if function(*target, byref(arch)) != _Status.OK:
         return -1
     return typedefs.INFERIOR_ARCH.ARCH_32 if arch.bits == 32 else typedefs.INFERIOR_ARCH.ARCH_64
 
@@ -2494,6 +2494,7 @@ _signatures = {
     "lp_session_identity": (c_int, c_void_p, POINTER(c_uint32), POINTER(c_uint64)),
     "lp_session_arch": (c_int, c_void_p, POINTER(_Arch)),
     "lp_session_effective_arch": (c_int, c_void_p, POINTER(_Arch)),
+    "lp_session_code_arch": (c_int, c_void_p, c_uint64, POINTER(_Arch)),
     "lp_can_attach": (c_bool, c_uint32),
     "lp_inferior_state": (c_int, c_void_p),
     "lp_reported_state": (c_int, c_void_p),
@@ -3387,6 +3388,20 @@ def aob_scan(
         if _check(status, _Status.NOT_ATTACHED, _Status.PARSE_FAILED) == _Status.PARSE_FAILED:
             logger.error(f"Invalid hex token in AOB pattern: {pattern!r}")
         return [address.value for address in matches.records(c_uint64, _lib.lp_address_at)]
+
+
+def get_code_arch(address: int) -> int:
+    """Returns the arch of the code at the given address, use this to assemble or disassemble code of the debugged program
+
+    It's the same as inferior_arch except for WINE's New-WoW64, that has 32 bits and 64 bits code in one process.
+
+    Args:
+        address (int): Address of the code
+
+    Returns:
+        int: A member of typedefs.INFERIOR_ARCH
+    """
+    return _arch_of(_lib.lp_session_code_arch, _session, address)
 
 
 def disassemble(expression: str, offset_or_address: str) -> list[tuple[str, str, str]]:
