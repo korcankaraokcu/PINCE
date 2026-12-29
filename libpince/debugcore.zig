@@ -4443,7 +4443,7 @@ const Gdb = struct {
                     const at_psize = std.math.cast(u64, psize) orelse break;
                     if (session.write(at_pbase, &hint_bytes) != c.LP_OK) break;
                     if (session.write(at_psize, &size_bytes) != c.LP_OK) break;
-                    const maybe = wow.win64(&status, nt_alloc, &[_]u64{ 0xFFFFFFFFFFFFFFFF, at_pbase, 0, at_psize, 0x3000, 0x40 });
+                    const maybe = wow.win64(&status, nt_alloc, &[_]u64{ 0xFFFFFFFFFFFFFFFF, at_pbase, 0xFFFFFFFF, at_psize, 0x3000, 0x40 });
                     if (status != c.LP_OK) return status;
                     if (maybe == null) break;
                     if (maybe.? != 0) continue;
