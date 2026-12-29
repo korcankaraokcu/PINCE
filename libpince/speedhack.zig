@@ -238,7 +238,14 @@ fn rebaseLinux(session: *Session, speed: Ratio) c_int {
     return c.LP_OK;
 }
 
-const Symbol = enum { clock_gettime, gettimeofday, nanosleep };
+const Symbol = enum {
+    clock_gettime,
+    gettimeofday,
+    nanosleep,
+    // For 32 bit programs built with 64 bit time.
+    __clock_gettime64,
+    __nanosleep64,
+};
 
 const Target = struct {
     symbol: Symbol,
@@ -261,13 +268,17 @@ fn installLinux(session: *Session, speed: f64) c_int {
     var vdso: std.EnumArray(Symbol, ?u64) = .initFill(null);
     vdso.set(.clock_gettime, vdsoFunction(session, request.pid, "__vdso_clock_gettime"));
     vdso.set(.gettimeofday, vdsoFunction(session, request.pid, "__vdso_gettimeofday"));
+    vdso.set(.__clock_gettime64, vdsoFunction(session, request.pid, "__vdso_clock_gettime64"));
 
     var entries: [std.enums.values(Symbol).len]Target = undefined;
     var targets: std.ArrayList(Target) = .initBuffer(&entries);
     var hooked: ?u64 = null;
     var same_cave = true;
     for (std.enums.values(Symbol)) |symbol| {
+        // Kernels without this one don't have the 64 bits syscalls either, libc uses the old ones there.
+        if ((symbol == .__clock_gettime64 or symbol == .__nanosleep64) and vdso.get(.__clock_gettime64) == null) continue;
         const name = @tagName(symbol);
+        const function = vdso.get(symbol);
         var text: []const u8 = "";
         const status = session.backend.vtable.info(session.backend.context, .symbol, name, &text);
         defer gpa.free(text);
@@ -275,7 +286,9 @@ fn installLinux(session: *Session, speed: f64) c_int {
         var match: patterns.Match = .{};
         defer match.deinit();
         const found = patterns.builtin(.hex_number).?.search(&match, text);
-        const entry = if (found) std.fmt.parseInt(u64, match.group(0).?[2..], 16) catch 0 else session.libcSymbol(name) orelse 0;
+        var entry = if (found) std.fmt.parseInt(u64, match.group(0).?[2..], 16) catch 0 else session.libcSymbol(name) orelse 0;
+        // In 64 bits, glibc only has a resolver for this one, programs call the vDSO directly.
+        if (wide and symbol == .gettimeofday and entry == session.libcSymbol(name)) entry = function orelse 0;
         if (entry == 0) continue;
         const address = patchAddress(session, wide, entry);
         if (detourTarget(session, wide, address)) |hook| {
@@ -289,7 +302,10 @@ fn installLinux(session: *Session, speed: f64) c_int {
             continue;
         }
         const original = readOriginal(session, wide, name, address) orelse continue;
-        const function = vdso.get(symbol);
+        if (function == entry and !writeVerified(session, address, original.code())) {
+            ensureWritable(session, address);
+            if (symbol == .gettimeofday and !writeVerified(session, address, original.code())) continue;
+        }
         targets.appendAssumeCapacity(.{ .symbol = symbol, .address = address, .vdso = function, .is_vdso = function == entry, .original = original });
     }
 
@@ -337,11 +353,11 @@ fn installLinux(session: *Session, speed: f64) c_int {
             var function = target.vdso;
             if (target.is_vdso) {
                 // The hook would call itself, so it has to call a copy of the instructions we replace.
-                function = installer.cursor;
+                // If they can't be moved, it uses the syscall instead.
                 var storage: [64]u8 = undefined;
-                const trampoline = buildTrampoline(wide, target.address, target.original, installer.cursor, &storage) orelse
-                    break :patch installer.fail(c.LP_UNSUPPORTED, "Linux speedhack can't safely relocate the {s} prologue", .{name});
-                step = installer.append(name, trampoline);
+                const trampoline = buildTrampoline(wide, target.address, target.original, installer.cursor, &storage);
+                function = if (trampoline != null) installer.cursor else null;
+                step = installer.append(name, trampoline orelse "");
                 if (step != c.LP_OK) break :patch step;
             }
 
@@ -351,7 +367,7 @@ fn installLinux(session: *Session, speed: f64) c_int {
                 var storage: [256]u8 = undefined;
                 const invoke = (if (function) |address| switch (target.symbol) {
                     // Stack has to be aligned to 16 bytes for the call.
-                    .clock_gettime => if (wide) std.mem.print(&storage,
+                    .clock_gettime, .__clock_gettime64 => if (wide) std.mem.print(&storage,
                         \\push rdi
                         \\push rsi
                         \\sub rsp, 8
@@ -369,7 +385,7 @@ fn installLinux(session: *Session, speed: f64) c_int {
                         \\add rsp, 0
                         \\pop rdi
                     , .{address}) else std.mem.print(&storage, call_32, .{address}),
-                    .nanosleep => unreachable,
+                    .nanosleep, .__nanosleep64 => unreachable,
                 } else if (wide) std.mem.print(&storage,
                     \\mov rax, {d}
                     \\syscall
@@ -377,19 +393,32 @@ fn installLinux(session: *Session, speed: f64) c_int {
                     .clock_gettime => 228,
                     .gettimeofday => 96,
                     .nanosleep => 35,
+                    .__clock_gettime64, .__nanosleep64 => unreachable,
                 })}) else std.mem.print(&storage,
                     \\{s}
                     \\mov eax, {d}
                     \\int 0x80
-                , .{ if (target.symbol == .nanosleep) "" else "mov ebx, dword ptr [ebp + 8]\nmov ecx, dword ptr [ebp + 12]", @as(u32, switch (target.symbol) {
-                    .clock_gettime => 265,
-                    .gettimeofday => 78,
-                    .nanosleep => 162,
-                }) })) catch unreachable;
+                , .{
+                    switch (target.symbol) {
+                        .nanosleep => "",
+                        .__nanosleep64 => "xor ebx, ebx\nxor ecx, ecx\nlea edx, [ebp - 48]\nmov esi, edx",
+                        else => "mov ebx, dword ptr [ebp + 8]\nmov ecx, dword ptr [ebp + 12]",
+                    },
+                    @as(u32, switch (target.symbol) {
+                        .clock_gettime => 265,
+                        .gettimeofday => 78,
+                        .nanosleep => 162,
+                        .__clock_gettime64 => 403,
+                        .__nanosleep64 => 407,
+                    }),
+                })) catch unreachable;
 
-                const args = .{ .invoke = invoke, .state = cave };
                 const text = switch (target.symbol) {
-                    inline else => |tag| if (wide) gpa.print(@field(hooks_64, @tagName(tag)) ++ "\x00", args) else gpa.print(@field(hooks_32, @tagName(tag)) ++ "\x00", args),
+                    inline .__clock_gettime64, .__nanosleep64 => |tag| gpa.print(@field(hooks_32, @tagName(tag)) ++ "\x00", .{ .invoke = invoke, .state = cave, .nsec = 8 }),
+                    inline else => |tag| if (wide)
+                        gpa.print(@field(hooks_64, @tagName(tag)) ++ "\x00", .{ .invoke = invoke, .state = cave })
+                    else
+                        gpa.print(@field(hooks_32, @tagName(tag)) ++ "\x00", .{ .invoke = invoke, .state = cave, .nsec = 4 }),
                 } catch break :length null;
                 defer gpa.free(text);
                 break :length assemble(wide, text[0 .. text.len - 1 :0], hook[cave_marker.len..]);
@@ -398,7 +427,7 @@ fn installLinux(session: *Session, speed: f64) c_int {
             step = installer.append(name, hook[0 .. cave_marker.len + length]);
             if (step != c.LP_OK) break :patch step;
 
-            ensureWritable(session, target.address);
+            if (!target.is_vdso) ensureWritable(session, target.address);
             step = session.backend.vtable.evacuate(session.backend.context, target.address, target.address + target.original.len);
             if (step != c.LP_OK) break :patch installer.fail(step, "Couldn't step all threads out of {s}", .{name});
             patched += 1;
@@ -909,10 +938,17 @@ const hooks_64 = struct {
     // rdi = const struct timespec* req, rsi = struct timespec* rem
     // Scales req by den/num, retries on EINTR until the full real duration elapses,
     // then zeros the caller's rem (the game perceives a complete sleep).
+    // Invalid (like negative ones) and very long sleeps aren't scaled, the numbers could overflow.
     const nanosleep =
         \\endbr64
         \\push rsi
         \\sub rsp, 16
+        \\mov rax, qword ptr [rdi]
+        \\mov rdx, qword ptr [rdi + 8]
+        \\cmp rax, 1000000
+        \\jae sleep
+        \\cmp rdx, 1000000000
+        \\jae sleep
         \\
     ++ select ++ std.fmt.comptimePrint(
         \\mov r8, qword ptr [rdi]
@@ -928,6 +964,7 @@ const hooks_64 = struct {
         \\mov rcx, 1000000000
         \\xor rdx, rdx
         \\div rcx
+        \\sleep:
         \\mov qword ptr [rsp], rax
         \\mov qword ptr [rsp + 8], rdx
         \\
@@ -976,9 +1013,13 @@ const hooks_64 = struct {
     , .{ @offsetOf(Buffer, "num"), @offsetOf(Buffer, "den") });
 };
 
+// nsec = offset of tv_nsec, it's 8 in structs with 64 bit seconds. We only scale the low half of those.
 // All of them use the same stack slots:
 // [ebp - 16/-20] = value (low/high), [ebp - 36/-40] = scaled value, [ebp - 24/-28/-32] = 96 bit product
 const hooks_32 = struct {
+    const __clock_gettime64 = clock_gettime;
+    const __nanosleep64 = nanosleep;
+
     // [ebp + 8] = clockid_t, [ebp + 12] = struct timespec*
     // [ebp - 44] = address of the clock
     const clock_gettime = enter ++
@@ -1024,7 +1065,7 @@ const hooks_32 = struct {
         \\
     ++ split ++
         \\mov dword ptr [edi], eax
-        \\mov dword ptr [edi + 4], edx
+        \\mov dword ptr [edi + {[nsec]d}], edx
         \\xor eax, eax
         \\done:
         \\
@@ -1045,7 +1086,7 @@ const hooks_32 = struct {
         \\mul ebx
         \\mov dword ptr [ebp - 16], eax
         \\mov dword ptr [ebp - 20], edx
-        \\mov eax, dword ptr [edi + 4]
+        \\mov eax, dword ptr [edi + {[nsec]d}]
         \\mov ebx, 1000
         \\mul ebx
         \\add dword ptr [ebp - 16], eax
@@ -1071,16 +1112,22 @@ const hooks_32 = struct {
         \\xor edx, edx
         \\mov ecx, 1000
         \\div ecx
-        \\mov dword ptr [edi + 4], eax
+        \\mov dword ptr [edi + {[nsec]d}], eax
         \\xor eax, eax
         \\done:
         \\
     ++ leave;
 
     // [ebp + 8] = const struct timespec* req, [ebp + 12] = struct timespec* rem
-    // [ebp - 48/-44] = scaled req
+    // [ebp - 48] = scaled req
     const nanosleep = enter ++ select ++
         \\mov edi, dword ptr [ebp + 8]
+        \\mov eax, dword ptr [edi]
+        \\mov edx, dword ptr [edi + {[nsec]d}]
+        \\cmp eax, 1000000
+        \\jae sleep
+        \\cmp edx, 1000000000
+        \\jae sleep
         \\
     ++ load ++ std.fmt.comptimePrint(
         \\mov eax, dword ptr [esi + {d}]
@@ -1088,8 +1135,12 @@ const hooks_32 = struct {
         \\jz short cleanup
         \\
     , .{@offsetOf(Buffer, "num")}) ++ scale("den", "num") ++ split ++
-        \\mov dword ptr [ebp - 48], eax
-        \\mov dword ptr [ebp - 44], edx
+        \\sleep:
+        \\lea ebx, [ebp - 48]
+        \\mov dword ptr [ebx], eax
+        \\mov ecx, dword ptr [edi + 4]
+        \\mov dword ptr [ebx + 4], ecx
+        \\mov dword ptr [ebx + {[nsec]d}], edx
         \\retry:
         \\lea ebx, [ebp - 48]
         \\lea ecx, [ebp - 48]
@@ -1104,6 +1155,7 @@ const hooks_32 = struct {
         \\jz short done
         \\mov dword ptr [edx], 0
         \\mov dword ptr [edx + 4], 0
+        \\mov dword ptr [edx + {[nsec]d}], 0
         \\done:
         \\xor eax, eax
         \\
@@ -1144,7 +1196,7 @@ const hooks_32 = struct {
         \\mov eax, dword ptr [edi]
         \\mov ebx, 1000000000
         \\mul ebx
-        \\add eax, dword ptr [edi + 4]
+        \\add eax, dword ptr [edi + {[nsec]d}]
         \\adc edx, 0
         \\mov dword ptr [ebp - 16], eax
         \\mov dword ptr [ebp - 20], edx
