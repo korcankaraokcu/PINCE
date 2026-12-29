@@ -501,6 +501,7 @@ pub const Session = struct {
 
     fn report(self: *Session, status: c_int) void {
         self.reported_status.store(status, .release);
+        self.monocore.waited.store(0, .release);
         self.events.push(.{ .kind = c.LP_EVENT_STATUS_CHANGED, .status = @intCast(status), .stop_reason = @bitCast(self.stop_reason.load(.acquire)) });
     }
 
@@ -1187,7 +1188,7 @@ export fn lp_toggle_attach(handle: ?*c.lp_session, out_state: ?*c_int) c_int {
     return c.LP_OK;
 }
 
-export fn lp_is_attached(handle: ?*c.lp_session) bool {
+pub export fn lp_is_attached(handle: ?*c.lp_session) bool {
     const session: *Session = @ptrCast(@alignCast(handle orelse return false));
     return session.act(.probe) == c.LP_OK;
 }

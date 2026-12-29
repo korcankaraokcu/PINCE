@@ -1775,6 +1775,8 @@ class MemoryViewWindow(QMainWindow, Ui_MainWindow_MemoryView):
         if info is None:
             QMessageBox.information(self, tr.ERROR, tr.MONO_NO_RUNTIME)
             return
+        if guiutils.check_inferior_stopped(self):
+            return
         if not monocore.init_mono():
             QMessageBox.information(self, tr.ERROR, tr.MONO_NOT_READY)
             return

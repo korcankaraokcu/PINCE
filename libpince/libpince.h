@@ -1238,6 +1238,7 @@ LP_API lp_status lp_speedhack_reset(lp_session* session, int kind);
 
 // We can only get Mono and IL2CPP info by calling the functions of the runtime inside the process.
 // This is done by the collector we inject, so don't forget to call lp_mono_attach before using the functions below.
+// It can't answer while the process is stopped, they fail with LP_COLLECTOR_UNAVAILABLE then.
 typedef enum {
 	LP_MONO_RUNTIME_NONE = 0,
 	LP_MONO_RUNTIME_MONO = 1,

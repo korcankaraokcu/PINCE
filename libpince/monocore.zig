@@ -36,15 +36,21 @@ extern "c" fn strerror(code: c_int) [*:0]const u8;
 pub const State = struct {
     socket: std.atomic.Value(std.c.fd_t) = .init(-1),
     lock: std.Io.Mutex = .init,
+    /// What we had of an answer when the process stopped, the rest still comes after a continue
+    answer: ?std.ArrayList(u8) = null,
+    /// How often we waited for a stopped process, starts over when its status changes
+    waited: std.atomic.Value(u8) = .init(0),
 
     pub fn replace(self: *State, socket: std.c.fd_t) void {
-        const old = self.socket.swap(socket, .acq_rel);
-        if (old == -1) return;
-        // A request can wait forever if the process is stopped, so end it before we wait for the lock.
+        const old = self.socket.swap(-1, .acq_rel);
+        // A request can wait for a long time, so end it before we wait for the lock.
         _ = std.c.shutdown(old, std.c.SHUT.RDWR);
         self.lock.lockUncancelable(utils.io);
         defer self.lock.unlock(utils.io);
+        if (self.answer) |*answer| answer.deinit(gpa);
+        self.answer = null;
         _ = std.c.close(old);
+        _ = std.c.close(self.socket.swap(socket, .acq_rel));
     }
 };
 
@@ -489,12 +495,11 @@ fn request(handle: ?*c.lp_session, arena: std.mem.Allocator, op: []const u8, arg
             explain("Mono collector is not attached", .{});
             return error.CollectorUnavailable;
         }
-        try transfer(std.c.send, socket, frame.items, std.c.MSG.NOSIGNAL);
-        var header: [4]u8 = undefined;
-        try transfer(std.c.recv, socket, &header, 0);
-        const data = try arena.alloc(u8, std.mem.readInt(u32, &header, .big));
-        try transfer(std.c.recv, socket, data, 0);
-        break :response data;
+        try requireRunning(session);
+        if (session.monocore.answer != null) _ = try receive(session, socket, arena);
+        var sent: usize = 0;
+        while (sent < frame.items.len) sent += try transfer(std.c.send, socket, frame.items[sent..], std.c.MSG.NOSIGNAL);
+        break :response try receive(session, socket, arena);
     };
 
     const Envelope = struct { ok: bool, data: ?@typeInfo(@TypeOf(answer)).pointer.child, @"error": ?[]const u8 };
@@ -514,14 +519,39 @@ fn request(handle: ?*c.lp_session, arena: std.mem.Allocator, op: []const u8, arg
     };
 }
 
-fn transfer(comptime call: anytype, socket: std.c.fd_t, buf: []u8, comptime flags: comptime_int) abi.Error!void {
-    var done: usize = 0;
-    while (done < buf.len) {
-        const count = call(socket, buf.ptr + done, buf.len - done, flags);
-        if (count > 0) {
-            done += @intCast(count);
-            continue;
-        }
+fn requireRunning(session: *Session) abi.Error!void {
+    const waited = &session.monocore.waited;
+    // PINCE also pauses it for a moment on its own, so give it some time to continue.
+    while (waited.load(.acquire) < 50) : (_ = waited.fetchAdd(1, .acq_rel)) {
+        if (session.reported_status.load(.acquire) != c.LP_INFERIOR_STOPPED) return;
+        utils.io.sleep(.fromMilliseconds(10), .awake) catch {};
+    }
+    if (!debugcore.lp_is_attached(@ptrCast(session))) return;
+    explain("the process is stopped", .{});
+    return error.CollectorUnavailable;
+}
+
+fn receive(session: *Session, socket: std.c.fd_t, arena: std.mem.Allocator) abi.Error![]u8 {
+    var answer: std.ArrayList(u8) = session.monocore.answer orelse .empty;
+    session.monocore.answer = null;
+    defer answer.deinit(gpa);
+    var fds = [_]std.c.pollfd{.{ .fd = socket, .events = std.c.POLL.IN, .revents = 0 }};
+    while (answer.items.len < 4 or answer.items.len - 4 < std.mem.readInt(u32, answer.items[0..4], .big)) {
+        while (std.c.poll(&fds, 1, 100) <= 0) requireRunning(session) catch |err| {
+            session.monocore.answer = answer;
+            answer = .empty;
+            return err;
+        };
+        try answer.ensureUnusedCapacity(gpa, 1 << 16);
+        answer.items.len += try transfer(std.c.recv, socket, answer.unusedCapacitySlice(), 0);
+    }
+    return arena.dupe(u8, answer.items[4..]);
+}
+
+fn transfer(comptime call: anytype, socket: std.c.fd_t, buf: []u8, comptime flags: comptime_int) abi.Error!usize {
+    while (true) {
+        const count = call(socket, buf.ptr, buf.len, flags);
+        if (count > 0) return @intCast(count);
         const code = std.c._errno().*;
         if (count == 0) explain("connection closed", .{}) else if (std.c.errno(count) == .INTR) continue else explain("collector connection lost: [Errno {d}] {s}", .{ code, strerror(code) });
         return error.CollectorUnavailable;
