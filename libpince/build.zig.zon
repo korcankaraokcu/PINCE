@@ -38,8 +38,8 @@
         },
 
         .pcre2 = .{
-            .url = "https://github.com/PCRE2Project/pcre2/archive/0705b4a358eca084a1e6159efa29cbf6d3aea095.tar.gz",
-            .hash = "pcre2-10.50.0-DEV-IZ6r6wFDiQD5kri_mxCp4CYEqAyZhbQzVYEKIpLKc9R3",
+            .url = "https://github.com/PCRE2Project/pcre2/archive/refs/tags/pcre2-10.50.tar.gz",
+            .hash = "pcre2-10.50.0-IZ6r6-nUigC6-wjniusyBH3hgWbkqDDrmsvJCjGYfxDW",
         },
 
         .translate_c = .{
