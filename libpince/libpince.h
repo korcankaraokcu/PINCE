@@ -459,6 +459,9 @@ LP_API lp_status lp_session_identity(const lp_session* session, uint32_t* out_pi
 LP_API lp_status lp_session_arch(const lp_session* session, lp_arch* out);
 LP_API lp_status lp_session_effective_arch(const lp_session* session, lp_arch* out);
 
+// The arch of the code at the address, WINE's New-WoW64 has 32 bits and 64 bits code in one process.
+LP_API lp_status lp_session_code_arch(const lp_session* session, uint64_t address, lp_arch* out);
+
 // Checks if we can attach to the process without attaching to it.
 LP_API bool lp_can_attach(uint32_t pid);
 

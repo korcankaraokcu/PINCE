@@ -158,7 +158,7 @@ jump_to_cave = assemble(f&quot;jmp {cave:#x}&quot;, target)
 # then round up to the next instruction boundary so we don't leave a partial
 # instruction at target after patching.
 probe = read_bytes(target, len(jump_to_cave) + 15)
-stolen_size = utils.instruction_aligned_size(probe, len(jump_to_cave), debugcore.inferior_arch)
+stolen_size = utils.instruction_aligned_size(probe, len(jump_to_cave), debugcore.get_code_arch(target))
 if stolen_size == 0:
     dealloc_cave(&quot;engine_code_cave&quot;)
     raise RuntimeError(&quot;Could not align stolen bytes to an instruction boundary&quot;)

@@ -247,6 +247,14 @@ pub const Session = struct {
         return c.LP_WRITE_FAILED;
     }
 
+    // With new WoW64, everything below 4 GiB is 32 bits code except wow64cpu.dll.
+    fn codeBits(self: *const Session, address: u64) u8 {
+        if (self.arch_bits == self.effective_bits or address > std.math.maxInt(u32)) return self.arch_bits;
+        var wow64cpu: u64 = 1 << 32;
+        _ = utils.lp_module_find(self.pid.load(.acquire), "^wow64cpu\\.dll$", &wow64cpu, null, 0, null);
+        return if (address -% wow64cpu < 0x10000) self.arch_bits else self.effective_bits;
+    }
+
     fn pause(self: *Session) bool {
         const running = self.inferior_status.load(.acquire) == c.LP_INFERIOR_RUNNING;
         if (running) _ = lp_interrupt(@ptrCast(self), c.LP_STOP_PAUSE);
@@ -816,6 +824,11 @@ export fn lp_session_arch(handle: ?*const c.lp_session, out: ?*c.lp_arch) c_int 
 export fn lp_session_effective_arch(handle: ?*const c.lp_session, out: ?*c.lp_arch) c_int {
     const session: *const Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
     return utils.fillArch(session.effective_bits, out);
+}
+
+export fn lp_session_code_arch(handle: ?*const c.lp_session, address: u64, out: ?*c.lp_arch) c_int {
+    const session: *const Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
+    return utils.fillArch(session.codeBits(address), out);
 }
 
 export fn lp_read_bytes(handle: ?*c.lp_session, address: u64, buf: ?*anyopaque, len: usize) c_int {
@@ -1991,8 +2004,7 @@ export fn lp_dissect_code(handle: ?*c.lp_session, ranges: ?[*]const u64, range_c
     if (range_count > std.math.maxInt(u32)) return c.LP_INVALID_ARGUMENT;
     const regions: []const [2]u64 = if (ranges) |list| @as([*]const [2]u64, @ptrCast(list))[0..range_count] else if (range_count == 0) &.{} else return c.LP_INVALID_ARGUMENT;
     var disassembler: cs.csh = undefined;
-    const mode: c_uint = if (session.arch_bits == 64) cs.CS_MODE_64 else cs.CS_MODE_32;
-    if (cs.cs_open(cs.CS_ARCH_X86, mode, &disassembler) != cs.CS_ERR_OK) return c.LP_DISASSEMBLE_FAILED;
+    if (cs.cs_open(cs.CS_ARCH_X86, cs.CS_MODE_64, &disassembler) != cs.CS_ERR_OK) return c.LP_DISASSEMBLE_FAILED;
     defer _ = cs.cs_close(&disassembler);
     _ = cs.cs_option(disassembler, cs.CS_OPT_SKIPDATA, cs.CS_OPT_ON);
     const instruction = cs.cs_malloc(disassembler) orelse return c.LP_OUT_OF_MEMORY;
@@ -2051,6 +2063,7 @@ export fn lp_dissect_code(handle: ?*c.lp_session, ranges: ?[*]const u64, range_c
                 code.items.len += count;
             }
 
+            _ = cs.cs_option(disassembler, cs.CS_OPT_MODE, if (session.codeBits(start) == 64) cs.CS_MODE_64 else cs.CS_MODE_32);
             var bytes: [*c]const u8 = code.items.ptr;
             var remaining = code.items.len;
             var address = start;

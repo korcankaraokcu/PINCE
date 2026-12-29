@@ -66,6 +66,9 @@ try:
 except gdb.error:
     arch = inferior.architecture()
 
+if pid == -1:
+    i386 = arch  # GDB starts with it but refuses to switch to it once it's attached to a 64 bits process
+
 # Wine's segment selectors can make GDB mistake normal Win64 for x32, which results in truncated pointers to 32 bits.
 # With new WoW64 it gets confused by the 32 bits code and crashes when it reads the float registers or calls a function.
 if PINCE_IS_WOW64 or PINCE_IS_WINE64 and arch.name().startswith("i386:x64-32"):
@@ -659,6 +662,20 @@ if PINCE_IS_WOW64:
     gdb.events.inferior_call.connect(enter_64bits_code)
     # GDB steps over breakpoints with a copy of the instruction, 32 bit code can't reach the address of that copy.
     gdb.execute("set displaced-stepping off")
+
+    import gdb.disassembler
+
+    with open(f"/proc/{pid}/maps") as maps:
+        wow64cpu = next((int(line.split("-")[0], 16) for line in maps if line.endswith("/wow64cpu.dll\n")), 1 << 32)
+
+    # GDB takes everything for 64 bits code here but below 4 GiB it's all 32 bits, except wow64cpu.dll.
+    class Wow64Disassembler(gdb.disassembler.Disassembler):
+        def __call__(self, info: gdb.disassembler.DisassembleInfo) -> gdb.disassembler.DisassemblerResult | None:
+            if info.address < 1 << 32 and info.address - wow64cpu not in range(0x10000):
+                instruction = i386.disassemble(info.address)[0]
+                return gdb.disassembler.DisassemblerResult(instruction["length"], instruction["asm"])
+
+    gdb.disassembler.register_disassembler(Wow64Disassembler("pince-wow64"), "i386:x86-64")
 
 CLIOutput()
 HandleSignals()
