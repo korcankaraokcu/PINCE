@@ -402,7 +402,7 @@ fn installLinux(session: *Session, speed: f64) c_int {
             step = session.backend.vtable.evacuate(session.backend.context, target.address, target.address + target.original.len);
             if (step != c.LP_OK) break :patch installer.fail(step, "Couldn't step all threads out of {s}", .{name});
             patched += 1;
-            step = installer.write(target.address, buildDetour(wide, address, target.original.len).code());
+            step = installer.write(target.address, buildDetour(wide, target.address, address, target.original.len).code());
             if (step != c.LP_OK) break :patch step;
         }
         break :patch c.LP_OK;
@@ -563,7 +563,7 @@ fn installWine(session: *Session, speed: f64) c_int {
         step = installer.append(symbol, code[0 .. cave_marker.len + length]);
         if (step != c.LP_OK) break :patch step;
 
-        step = installer.write(address, buildDetour(wide, hook, original.len).code());
+        step = installer.write(address, buildDetour(wide, address, hook, original.len).code());
         if (step != c.LP_OK) restoreHook(session, symbol, address, original);
         break :patch step;
     };
@@ -668,24 +668,27 @@ fn patchAddress(session: *Session, wide: bool, address: u64) u64 {
 }
 
 // 64 bit: movabs rax, imm64; jmp rax
-// 32 bit: mov eax, imm32; jmp eax
-fn buildDetour(wide: bool, target: u64, length: usize) Original {
+// 32 bit: jmp rel32
+fn buildDetour(wide: bool, address: u64, target: u64, length: usize) Original {
     var detour: Original = .{ .bytes = @splat(0x90), .len = length };
     if (wide) {
         detour.bytes[0..12].* = "\x48\xb8".* ++ std.mem.toBytes(target) ++ "\xff\xe0".*;
     } else {
-        detour.bytes[0..7].* = "\xb8".* ++ std.mem.toBytes(@as(u32, @intCast(target))) ++ "\xff\xe0".*;
+        detour.bytes[0..5].* = "\xe9".* ++ std.mem.toBytes(@as(u32, @truncate(target -% address -% 5)));
     }
     return detour;
 }
 
 fn detourTarget(session: *Session, wide: bool, address: u64) ?u64 {
     var storage: [12]u8 = undefined;
-    const code = storage[0..if (wide) 12 else 7];
+    const code = storage[0..if (wide) 12 else 5];
     if (session.read(address, code) != c.LP_OK) return null;
-    const prefix = if (wide) "\x48\xb8" else "\xb8";
-    if (!std.mem.startsWith(u8, code, prefix) or !std.mem.endsWith(u8, code, "\xff\xe0")) return null;
-    return std.mem.readVarInt(u64, code[prefix.len .. code.len - 2], .little);
+    if (!wide) {
+        const target: u32 = @truncate(address +% 5 +% std.mem.readInt(u32, code[1..5], .little));
+        return if (code[0] == 0xe9 and hasMarker(session, target)) target else null;
+    }
+    if (!std.mem.startsWith(u8, code, "\x48\xb8") or !std.mem.endsWith(u8, code, "\xff\xe0")) return null;
+    return std.mem.readInt(u64, code[2..10], .little);
 }
 
 fn hasMarker(session: *Session, hook: u64) bool {
@@ -730,7 +733,7 @@ fn readOriginal(session: *Session, wide: bool, name: []const u8, address: u64) ?
         for (x86.operands[0..x86.op_count]) |operand| {
             if (operand.type == cs.X86_OP_MEM and operand.unnamed_0.mem.base == cs.X86_REG_RIP) original.relocatable = false;
         }
-        if (original.len >= @as(usize, if (wide) 12 else 7)) return original;
+        if (original.len >= @as(usize, if (wide) 12 else 5)) return original;
     }
     log(c.LP_LOG_ERROR, scope, "Failed to find enough whole instructions to patch {s}", .{name});
     return null;
