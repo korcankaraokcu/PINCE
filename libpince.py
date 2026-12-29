@@ -4162,14 +4162,18 @@ class Tracer:
     def tracer_loop(self) -> None:
         """The main tracer loop, call within a thread"""
         self.current_trace_count = 0
-        trace_status_file = utils.get_trace_status_file(debugcore.currentpid)
-        while not (self._is_triggered(trace_status_file) or self.cancel or debugcore.currentpid == -1):
+        pid = debugcore.currentpid
+        trace_status_file = utils.get_trace_status_file(pid)
+        # A detach deletes the file, that way we also notice it if the same process gets attached again right away.
+        lost = lambda: debugcore.currentpid != pid or not os.path.exists(trace_status_file)
+        while not (self._is_triggered(trace_status_file) or self.cancel or lost()):
             sleep(0.1)
         try:
-            delete_breakpoint(self.bp_num)
+            if not lost():
+                delete_breakpoint(self.bp_num)
         except Exception as error:
             logger.warning(f"Couldn't delete the breakpoint of the trace: {error}")
-        if debugcore.currentpid == -1 or not self._is_triggered(trace_status_file):
+        if lost() or not self._is_triggered(trace_status_file):
             self.trace_status = typedefs.TRACE_STATUS.FINISHED
             return
         debugcore.driving_inferior = True
@@ -4187,7 +4191,7 @@ class Tracer:
         tree.append([("", None), None, []])
         try:  # In case process exits during the trace session
             for x in range(self.max_trace_count):
-                if self.cancel or debugcore.currentpid == -1:
+                if self.cancel or lost():
                     break
                 output_lines = send_command("x/i $pc", cli_output=True).splitlines()
                 if not output_lines:
@@ -4228,15 +4232,15 @@ class Tracer:
                     step_instruction()
                 elif self.step_mode == typedefs.STEP_MODE.STEP_OVER:
                     step_over_instruction()
-                while debugcore.inferior_status == typedefs.INFERIOR_STATUS.RUNNING and not (self.cancel or debugcore.currentpid == -1):
+                while debugcore.inferior_status == typedefs.INFERIOR_STATUS.RUNNING and not (self.cancel or lost()):
                     wait_for_stop(0.1)
         except Exception:
             traceback.print_exc()
         self.trace_data = (tree, root_index)
         try:
-            if not wait_for_stop(0.5):
+            if not (lost() or wait_for_stop(0.5)):
                 interrupt_inferior()
-            if not self.stop_after_trace:
+            if not (lost() or self.stop_after_trace):
                 continue_inferior()
         except Exception as error:
             logger.warning(f"Couldn't continue after the trace: {error}")
