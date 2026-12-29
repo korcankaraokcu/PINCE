@@ -3128,13 +3128,11 @@ def read_pointer_chain(pointer_request: typedefs.PointerChainRequest) -> typedef
     """
     if not isinstance(pointer_request, typedefs.PointerChainRequest):
         raise TypeError("Passed non-PointerChainRequest type to read_pointer_chain!")
-    if not isinstance(pointer_request.base_address, str):
-        return None
 
     offsets = pointer_request.offsets_list
     clamped_offsets = (c_int64 * len(offsets))(*(max(min(offset, (1 << 63) - 1), -1 << 63) for offset in offsets))
     chain = (c_uint64 * (len(offsets) + 1))()
-    status = _lib.lp_read_pointer_chain(_session, _encode(pointer_request.base_address), clamped_offsets, len(offsets), chain, None)
+    status = _lib.lp_read_pointer_chain(_session, _encode(str(pointer_request.base_address)), clamped_offsets, len(offsets), chain, None)
     if _check(status, _Status.NOT_ATTACHED, _Status.INVALID_EXPRESSION, _Status.READ_FAILED) != _Status.OK:
         return None
     pointer_results = typedefs.PointerChainResult()

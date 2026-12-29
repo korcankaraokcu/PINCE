@@ -380,7 +380,6 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
             except monocore.MonoError:
                 QMessageBox.information(self, tr.ERROR, tr.MONO_STATIC_UNAVAILABLE)
                 return
-            # hex base keeps read_pointer_chain on its fast path (an int base forces a GDB lookup)
             pointer = typedefs.PointerChainRequest(hex(base), offsets)
             self.add_to_table_requested.emit(f"{root_class.get('name', '?')}.{fld['name']}", pointer)
         elif chosen == action_copy:
@@ -391,7 +390,6 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
         deeper hops chain through the intermediate reference fields."""
         if len(offsets) == 1:
             return hex(instance_base + offsets[0])
-        # hex base keeps read_pointer_chain on its fast path (an int base forces a GDB lookup)
         return typedefs.PointerChainRequest(hex(instance_base + offsets[0]), offsets[1:])
 
     def _find_instances(self, class_data: dict) -> None:
