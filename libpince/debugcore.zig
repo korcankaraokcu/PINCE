@@ -3025,10 +3025,15 @@ const Gdb = struct {
         return status;
     }
 
+    // Closes the terminal first, otherwise GDB can get stuck writing to it and we'd have to kill it before it removes its breakpoints.
+    // Other threads might still use the terminal, so /dev/null takes its place.
     fn close(context: *anyopaque) bool {
         const self: *Gdb = @ptrCast(@alignCast(context));
         if (self.closed.swap(true, .acq_rel)) return false;
         _ = std.c.write(self.wake[1], "x", 1);
+        const nothing = std.c.open("/dev/null", .{ .ACCMODE = .RDWR, .CLOEXEC = true });
+        _ = std.c.dup2(nothing, self.master);
+        _ = std.c.close(nothing);
         if (!self.ends()) for ([_]std.c.SIG{ .HUP, .CONT, .INT, .KILL }) |signal| {
             _ = std.c.kill(self.child, signal);
             if (self.ends()) break;
@@ -4840,6 +4845,7 @@ const Gdb = struct {
             }
         }
         const pid = session.inferior_pid.load(.acquire);
+        if (ending == error.Eof and self.closed.load(.acquire)) ending = error.Closed;
         if (ending == error.Exited) self.finished.store(true, .release);
         if (ending != error.Closed) session.detach();
         if (self.swapOutput(null)) |old| gpa.free(old);
