@@ -41,7 +41,7 @@ class EditInstructionDialog(QDialog, Ui_Dialog):
         instruction = self.lineEdit_Instruction.text()
         address = utils.safe_str_to_int(self.lineEdit_Address.text(), 0)
         result = utils.assemble(instruction, address, debugcore.inferior_arch)
-        if result:
+        if result and result[0]:
             byte_list = result[0]
             self.set_valid(True)
             bytes_str = " ".join([format(num, "02x") for num in byte_list])

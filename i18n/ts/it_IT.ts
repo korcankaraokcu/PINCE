@@ -3063,6 +3063,11 @@ This will cause an overflow, proceed?</source>
     </message>
     <message>
         <location filename="../../tr/tr.py" line="0" />
+        <source>Couldn't write to the memory at {}</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../tr/tr.py" line="0" />
         <source>{} isn't a valid expression</source>
         <translation type="unfinished" />
     </message>

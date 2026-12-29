@@ -507,6 +507,11 @@ LP_API lp_status lp_handle_signals(lp_session* session, const char* const* signa
 
 LP_API lp_status lp_read_bytes(lp_session* session, uint64_t address, void* buf, size_t len);
 LP_API lp_status lp_write_bytes(lp_session* session, uint64_t address, const void* data, size_t len);
+
+// If the pages aren't writable, a running process is paused for a moment to change their protection.
+// They stay writable after that.
+LP_API lp_status lp_force_write_bytes(lp_session* session, uint64_t address, const void* data, size_t len);
+
 LP_API lp_status lp_read_value(lp_session* session, uint64_t address, const lp_value_type* vt, lp_value* out);
 LP_API lp_status lp_read_value_text(lp_session* session, uint64_t address, const lp_value_type* vt, char* buf,
     size_t buf_cap, size_t* out_len);

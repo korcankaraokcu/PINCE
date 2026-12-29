@@ -226,8 +226,7 @@ pub const Session = struct {
         // GDB writes the old bytes back when it stops, so we stop it first or our change gets overwritten.
         const breakpoint = attached and std.mem.findScalar(u8, previous, 0xcc) != null;
         if (status == c.LP_OK) status = if (breakpoint) c.LP_WRITE_FAILED else self.replace(address, bytes, previous, written);
-        // GDB crashes if we call a function while a new WoW64 process runs its 32 bit code.
-        const callable = attached and self.arch_bits == self.effective_bits;
+        const callable = self.canCall();
         if (status == c.LP_WRITE_FAILED and (breakpoint or callable) and !self.driving.load(.acquire)) {
             const running = self.pause();
             defer self.proceed(running);
@@ -247,6 +246,11 @@ pub const Session = struct {
         if (self.write(address, bytes) == c.LP_OK and self.read(address, written) == c.LP_OK and std.mem.eql(u8, written, bytes)) return c.LP_OK;
         _ = self.write(address, previous);
         return c.LP_WRITE_FAILED;
+    }
+
+    // GDB crashes if we call a function while a new WoW64 process runs its 32 bit code.
+    fn canCall(self: *Session) bool {
+        return self.inferior_pid.load(.acquire) == self.pid.load(.acquire) and self.arch_bits == self.effective_bits;
     }
 
     fn pause(self: *Session) bool {
@@ -829,6 +833,19 @@ export fn lp_write_bytes(handle: ?*c.lp_session, address: u64, data: ?*const any
     const session: *Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
     const bytes: [*]const u8 = @ptrCast(data orelse return c.LP_INVALID_ARGUMENT);
     return session.write(address, bytes[0..len]);
+}
+
+export fn lp_force_write_bytes(handle: ?*c.lp_session, address: u64, data: ?*const anyopaque, len: usize) c_int {
+    const status = lp_write_bytes(handle, address, data, len);
+    if (status != c.LP_WRITE_FAILED) return status;
+    const session: *Session = @ptrCast(@alignCast(handle.?));
+    var readable: [1]u8 = undefined;
+    if (!session.canCall() or session.driving.load(.acquire) or session.read(address, &readable) != c.LP_OK) return status;
+    const running = session.pause();
+    defer session.proceed(running);
+    const rwx = c.LP_PERM_READ | c.LP_PERM_WRITE | c.LP_PERM_EXEC;
+    if (session.inferior_status.load(.acquire) != c.LP_INFERIOR_STOPPED or lp_protect_memory(handle, address, len, rwx) != c.LP_OK) return status;
+    return lp_write_bytes(handle, address, data, len);
 }
 
 export fn lp_read_value(handle: ?*c.lp_session, address: u64, vt: ?*const c.lp_value_type, out: ?*c.lp_value) c_int {
