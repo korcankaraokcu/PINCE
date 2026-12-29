@@ -479,3 +479,18 @@ def check_inferior_running(widget: QWidget | None = None, show_message: bool = T
             QMessageBox.information(widget, tr.ERROR, tr.REQUIRE_PROCESS_STOP)
         return tr.REQUIRE_PROCESS_STOP
     return None
+
+
+def check_inferior_stopped(widget: QWidget) -> bool:
+    """Checks if the inferior is stopped, shows a message box if it is
+
+    Args:
+        widget (QWidget): Parent widget for the message box
+
+    Returns:
+        bool: True if the inferior is stopped
+    """
+    stopped = debugcore.reported_status == typedefs.INFERIOR_STATUS.STOPPED and debugcore.is_attached()
+    if stopped:
+        QMessageBox.information(widget, tr.ERROR, tr.REQUIRE_PROCESS_RUN)
+    return stopped

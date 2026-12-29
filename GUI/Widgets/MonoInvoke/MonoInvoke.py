@@ -60,6 +60,8 @@ class MonoInvokeDialog(QDialog, Ui_Dialog):
         if monocore.get_client() is None:
             self.label_Result.setText(tr.MONO_NOT_READY)
             return
+        if guiutils.check_inferior_stopped(self):
+            return
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             addresses = monocore.find_instances(self.klass)

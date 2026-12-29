@@ -51,6 +51,9 @@ class MonoFindInstancesDialog(QDialog, Ui_Dialog):
     def tree_item_expanded(self, item: QTreeWidgetItem) -> None:
         if item.data(0, ROLE_LOADED):
             return
+        if guiutils.check_inferior_stopped(self):
+            item.setExpanded(False)
+            return
         kind = item.data(0, ROLE_KIND)
         item.takeChildren()  # drop placeholder
         client = monocore.get_client()
@@ -67,6 +70,8 @@ class MonoFindInstancesDialog(QDialog, Ui_Dialog):
             elif kind == "ref_field":
                 self.owner._expand_ref_field(item, client)
         except monocore.MonoError:
+            item.addChild(QTreeWidgetItem(["", ""]))
+            item.setExpanded(False)
             return
         for column in range(self.treeWidget_Instances.columnCount()):
             self.treeWidget_Instances.resizeColumnToContents(column)

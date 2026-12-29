@@ -34,7 +34,7 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
         self.treeWidget_Mono.itemExpanded.connect(self.tree_item_expanded)
         self.treeWidget_Mono.itemExpanded.connect(self.resize_columns)
         self.treeWidget_Mono.customContextMenuRequested.connect(self.tree_context_menu)
-        self.checkBox_ShowInherited.toggled.connect(self._on_inherited_toggled)
+        self.checkBox_ShowInherited.clicked.connect(self._on_inherited_toggled)
         guiutils.center_to_parent(self)
         self.populate_assemblies()
 
@@ -58,6 +58,9 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
         self.resize_columns()
 
     def _on_inherited_toggled(self, checked: bool) -> None:
+        if guiutils.check_inferior_stopped(self):
+            self.checkBox_ShowInherited.setChecked(not checked)
+            return
         self.populate_assemblies()
 
     def _add_field_node(
@@ -159,6 +162,9 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
     def tree_item_expanded(self, item: QTreeWidgetItem) -> None:
         if item.data(0, ROLE_LOADED):
             return
+        if guiutils.check_inferior_stopped(self):
+            item.setExpanded(False)
+            return
         kind = item.data(0, ROLE_KIND)
         item.takeChildren()  # drop placeholder
         client = monocore.get_client()
@@ -211,6 +217,9 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
                 self._expand_ref_field(item, client)
                 return
         except monocore.MonoError:
+            item.takeChildren()
+            item.addChild(QTreeWidgetItem(["", ""]))
+            item.setExpanded(False)
             return
         item.setData(0, ROLE_LOADED, True)
 
@@ -286,7 +295,7 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
         action_copy = menu.addAction(tr.COPY_ADDRESS)
         action_invoke = menu.addAction(tr.MONO_INVOKE)
         chosen = menu.exec(global_pos)
-        if chosen is None:
+        if chosen is None or guiutils.check_inferior_stopped(self):
             return
         if chosen == action_invoke:
             methods_node = item.parent()
@@ -315,7 +324,7 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
         if singleton is not None:
             action_dissect_singleton = menu.addAction(tr.DISSECT_AS_STRUCTURE)
         chosen = menu.exec(global_pos)
-        if chosen is None:
+        if chosen is None or guiutils.check_inferior_stopped(self):
             return
         if chosen == action_find:
             self._find_instances(class_data)
@@ -336,7 +345,7 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
             action_table = menu.addAction(tr.ADD_TO_ADDRESS_LIST)
             action_copy = menu.addAction(tr.COPY_ADDRESS)
             chosen = menu.exec(global_pos)
-            if chosen is None:
+            if chosen is None or guiutils.check_inferior_stopped(item.treeWidget()):
                 return
             try:
                 address = client.static_field_address(payload["class"]["klass"], fld["field"])
@@ -450,7 +459,7 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
 
     def _dissect_instance_as_structure(self, class_data: dict, address: int) -> None:
         client = monocore.get_client()
-        if client is None:
+        if client is None or guiutils.check_inferior_stopped(self):
             return
         try:
             struct = mono_export.structure_from_class(client, class_data, force_new=False)
