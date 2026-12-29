@@ -27,6 +27,7 @@ GDBINIT_AA_PATH = gdb.parse_and_eval("$GDBINIT_AA_PATH").string()
 PINCE_IPC_PATH = gdb.parse_and_eval("$PINCE_IPC_PATH").string()
 PINCE_LOG_PATH = gdb.parse_and_eval("$PINCE_LOG_PATH").string()
 PINCE_IS_WINE64 = int(gdb.parse_and_eval("$PINCE_IS_WINE64"))
+PINCE_IS_WOW64 = int(gdb.parse_and_eval("$PINCE_IS_WOW64"))
 
 GENERAL_32 = ["eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "eip"]
 GENERAL_64 = ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "rip", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
@@ -66,7 +67,8 @@ except gdb.error:
     arch = inferior.architecture()
 
 # Wine's segment selectors can make GDB mistake normal Win64 for x32, which results in truncated pointers to 32 bits.
-if PINCE_IS_WINE64 and arch.name().startswith("i386:x64-32"):
+# With new WoW64 it gets confused by the 32 bits code and crashes when it reads the float registers or calls a function.
+if PINCE_IS_WOW64 or PINCE_IS_WINE64 and arch.name().startswith("i386:x64-32"):
     gdb.execute("set architecture i386:x86-64", to_string=True)
     try:
         arch = gdb.selected_frame().architecture()
@@ -634,6 +636,29 @@ if "placeholder_breakpoint" not in globals():
     gdb.events.breakpoint_deleted.connect(hold_debug_register)
     gdb.events.breakpoint_modified.connect(lambda changed: (release_debug_register if changed.enabled else hold_debug_register)(changed))
 
+
+# With new WoW64, 32 bits code runs in a 64 bits process but the functions we call are always 64 bits.
+# A thread that runs 32 bits code needs the segments of 64 bits code for that, GDB restores them after the call.
+def enter_64bits_code(event: gdb.InferiorCallPreEvent | gdb.InferiorCallPostEvent) -> None:
+    if not isinstance(event, gdb.InferiorCallPreEvent) or int(gdb.parse_and_eval("$cs")) != 0x23:
+        return
+    gdb.execute("set $cs=0x33")
+    # libc needs the address of its thread data in fs_base, it's in the TEB and the data has pointers to itself.
+    teb = int(gdb.parse_and_eval("$gs_base"))
+    for address in struct.unpack("<157Q", inferior.read_memory(teb + 0x2F0, 0x4E8)):  # GdiTebBatch, Wine keeps its own data there
+        try:
+            if address and struct.unpack("<3Q", inferior.read_memory(address, 24))[::2] == (address, address):
+                gdb.execute("set $fs=0")
+                gdb.execute(f"set $fs_base={address:#x}")
+                return
+        except gdb.error:
+            pass
+
+
+if PINCE_IS_WOW64:
+    gdb.events.inferior_call.connect(enter_64bits_code)
+    # GDB steps over breakpoints with a copy of the instruction, 32 bit code can't reach the address of that copy.
+    gdb.execute("set displaced-stepping off")
 
 CLIOutput()
 HandleSignals()

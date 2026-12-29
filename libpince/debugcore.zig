@@ -226,14 +226,13 @@ pub const Session = struct {
         // GDB writes the old bytes back when it stops, so we stop it first or our change gets overwritten.
         const breakpoint = attached and std.mem.findScalar(u8, previous, 0xcc) != null;
         if (status == c.LP_OK) status = if (breakpoint) c.LP_WRITE_FAILED else self.replace(address, bytes, previous, written);
-        const callable = self.canCall();
-        if (status == c.LP_WRITE_FAILED and (breakpoint or callable) and !self.driving.load(.acquire)) {
+        if (status == c.LP_WRITE_FAILED and attached and !self.driving.load(.acquire)) {
             const running = self.pause();
             defer self.proceed(running);
             if (self.inferior_status.load(.acquire) == c.LP_INFERIOR_STOPPED and self.read(address, previous) == c.LP_OK) {
                 status = self.replace(address, bytes, previous, written);
                 const rwx = c.LP_PERM_READ | c.LP_PERM_WRITE | c.LP_PERM_EXEC;
-                if (status != c.LP_OK and callable and lp_protect_memory(@ptrCast(self), address, bytes.len, rwx) == c.LP_OK)
+                if (status != c.LP_OK and lp_protect_memory(@ptrCast(self), address, bytes.len, rwx) == c.LP_OK)
                     status = self.replace(address, bytes, previous, written);
             }
         }
@@ -246,11 +245,6 @@ pub const Session = struct {
         if (self.write(address, bytes) == c.LP_OK and self.read(address, written) == c.LP_OK and std.mem.eql(u8, written, bytes)) return c.LP_OK;
         _ = self.write(address, previous);
         return c.LP_WRITE_FAILED;
-    }
-
-    // GDB crashes if we call a function while a new WoW64 process runs its 32 bit code.
-    fn canCall(self: *Session) bool {
-        return self.inferior_pid.load(.acquire) == self.pid.load(.acquire) and self.arch_bits == self.effective_bits;
     }
 
     fn pause(self: *Session) bool {
@@ -841,7 +835,7 @@ export fn lp_force_write_bytes(handle: ?*c.lp_session, address: u64, data: ?*con
     if (status != c.LP_WRITE_FAILED) return status;
     const session: *Session = @ptrCast(@alignCast(handle.?));
     var readable: [1]u8 = undefined;
-    if (!session.canCall() or session.driving.load(.acquire) or session.read(address, &readable) != c.LP_OK) return status;
+    if (session.inferior_pid.load(.acquire) != session.pid.load(.acquire) or session.driving.load(.acquire) or session.read(address, &readable) != c.LP_OK) return status;
     const running = session.pause();
     defer session.proceed(running);
     const rwx = c.LP_PERM_READ | c.LP_PERM_WRITE | c.LP_PERM_EXEC;
@@ -3094,12 +3088,13 @@ const Gdb = struct {
             status.* = c.LP_IO_FAILED;
             return;
         };
-        const is_wine64 = pid != -1 and utils.lp_process_is_wine(@intCast(pid)) and utils.effectiveBits(@intCast(pid)) == 64;
+        const wine_bits = if (pid != -1 and utils.lp_process_is_wine(@intCast(pid))) utils.effectiveBits(@intCast(pid)) else null;
         self.run(status, "set language c", .{});
         self.run(status, "set $GDBINIT_AA_PATH=\"{s}\"", .{paths[0]});
         self.run(status, "set $PINCE_IPC_PATH=\"{s}\"", .{paths[1]});
         self.run(status, "set $PINCE_LOG_PATH=\"{s}\"", .{paths[2]});
-        self.run(status, "set $PINCE_IS_WINE64={d}", .{@intFromBool(is_wine64)});
+        self.run(status, "set $PINCE_IS_WINE64={d}", .{@intFromBool(wine_bits == 64)});
+        self.run(status, "set $PINCE_IS_WOW64={d}", .{@intFromBool(wine_bits == 32 and utils.exeMachine(@intCast(pid)) == .X86_64)});
         self.run(status, "source {s}", .{script});
         self.run(status, "set language auto", .{});
     }
