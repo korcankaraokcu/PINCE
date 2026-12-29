@@ -122,11 +122,21 @@ pub fn build(b: *std.Build) void {
         .files = asmjit_sources,
         .flags = cxx_flags,
     });
-    asmtk.root_module.addCSourceFiles(.{
-        .root = asmtk_src.path("src/asmtk"),
-        .files = &.{ "asmparser.cpp", "asmtokenizer.cpp" },
-        .flags = cxx_flags,
+    asmtk.root_module.addCSourceFile(.{ .file = asmtk_src.path("src/asmtk/asmtokenizer.cpp"), .flags = cxx_flags });
+
+    // AsmTK's parser drops the register in [label + ecx] and refuses [ecx + label], so replace the wrong lines until it's fixed upstream.
+    if (comptime !std.mem.eql(u8, @import("build.zig.zon").dependencies.asmtk.hash, "N-V-__8AAP0MAwD2kAD6whBnHrmCkuwskQjYkgw6kexnSeJa"))
+        @compileError("AsmTK was updated. If it still drops the register in [label + ecx], update the line numbers and the hash here, otherwise remove this fix.");
+    const parser = b.addSystemCommand(&.{
+        "sed",
+        "--expression=565c if (!base.is_label() && index.is_none()) std::swap(base, index);",
+        "--expression=587c if (!op.is_reg() || !index.is_none())",
+        "--expression=651c dst = x86::ptr(base.as<Label>(), index.as<x86::Gp>(), shift, disp32);",
     });
+    parser.addFileArg(asmtk_src.path("src/asmtk/asmparser.cpp"));
+    asmtk.root_module.addIncludePath(asmtk_src.path("src/asmtk"));
+    asmtk.root_module.addCSourceFile(.{ .file = parser.captureStdOut(.{ .basename = "asmparser.cpp" }), .flags = cxx_flags });
+
     // asmtk_shim needed because both Asm libraries have no C API.
     asmtk.root_module.addCSourceFile(.{ .file = b.path("asmtk_shim.cpp"), .flags = cxx_flags });
     for ([_][]const u8{ "ASMJIT_STATIC", "ASMJIT_NO_AARCH64", "ASMJIT_NO_UJIT" }) |macro| {
