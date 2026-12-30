@@ -4136,7 +4136,7 @@ class Tracer:
 
         Returns:
             int: Number of the breakpoint set
-            None: If fails to set any breakpoint or if max_trace_count is not valid
+            None: If fails to set any breakpoint or if max_trace_count or trigger_condition is not valid
         """
         if type(max_trace_count) != int:
             logger.error(f"max_trace_count must be an integer. Was given type '{type(max_trace_count)}'")
@@ -4147,7 +4147,9 @@ class Tracer:
         breakpoint = add_breakpoint(expression, on_hit=typedefs.BREAKPOINT_ON_HIT.TRACE)
         if not breakpoint:
             return
-        modify_breakpoint(breakpoint, typedefs.BREAKPOINT_MODIFY.CONDITION, condition=trigger_condition)
+        if not modify_breakpoint(breakpoint, typedefs.BREAKPOINT_MODIFY.CONDITION, condition=trigger_condition or ""):
+            delete_breakpoint(breakpoint)
+            return
         (
             self.bp_num,
             self.max_trace_count,
