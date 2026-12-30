@@ -95,6 +95,7 @@ const MonoApi = struct {
     string_to_utf8: ?FnP_CStr,
     object_unbox: ?FnP_P,
     compile_method: FnP_P,
+    method_get_generic_container: ?FnP_P,
     class_vtable: FnVtable,
     vtable_get_static_field_data: FnStaticData,
     class_value_size: ?FnValueSize,
@@ -145,6 +146,7 @@ pub fn load(allocator: std.mem.Allocator) !?rt.Backend {
         .string_to_utf8 = opt(FnP_CStr, mod, "mono_string_to_utf8"),
         .object_unbox = opt(FnP_P, mod, "mono_object_unbox"),
         .compile_method = try req(FnP_P, mod, "mono_compile_method"),
+        .method_get_generic_container = opt(FnP_P, mod, "mono_method_get_generic_container"),
         .class_vtable = try req(FnVtable, mod, "mono_class_vtable"),
         .vtable_get_static_field_data = try req(FnStaticData, mod, "mono_vtable_get_static_field_data"),
         .class_value_size = opt(FnValueSize, mod, "mono_class_value_size"),
@@ -307,9 +309,16 @@ fn monoMethods(ctx: *anyopaque, klass_u: u64, e: *Encoder) !void {
     }
 }
 
+// Mono aborts the whole process if it has to compile a generic method like T Same<T>(T).
+fn isGeneric(m: *MonoApi, meth: ?*anyopaque) bool {
+    const container = m.method_get_generic_container orelse return false;
+    return container(meth) != null;
+}
+
 fn monoCompile(ctx: *anyopaque, method_u: u64, e: *Encoder) !void {
     const m = self(ctx);
     const meth: ?*anyopaque = @ptrFromInt(@as(usize, @intCast(method_u)));
+    if (isGeneric(m, meth)) return error.CompileFailed;
     const addr = m.compile_method(meth);
     if (addr == null) return error.CompileFailed; // 0 would SIGSEGV the target on disas/breakpoint
 
@@ -434,6 +443,7 @@ fn monoInvoke(ctx: *anyopaque, method_u: u64, obj_u: u64, args: []const rt.Arg, 
     const meth: ?*anyopaque = @ptrFromInt(@as(usize, @intCast(method_u)));
     const obj: ?*anyopaque = if (obj_u == 0) null else @ptrFromInt(@as(usize, @intCast(obj_u)));
 
+    if (isGeneric(m, meth)) return error.Unsupported;
     if (args.len > 32) return error.TooManyArgs; // Make sure this is sync'd with main.zig's dispatcher args_buf[32] cap.
     var slots: [32]u64 = undefined;
     var argv: [32]?*anyopaque = undefined;
