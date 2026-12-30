@@ -4915,6 +4915,8 @@ const Gdb = struct {
             offset = begin + whole.len;
         }
         const status: c_int = if ((last orelse return).len == 0) c.LP_INFERIOR_RUNNING else c.LP_INFERIOR_STOPPED;
+        // GDB says that the process is running before it notices that it can't continue it.
+        if (status == c.LP_INFERIOR_RUNNING and std.mem.findPos(u8, text, offset, "\n^error") != null) return;
         if (status == c.LP_INFERIOR_STOPPED) {
             const number = if (patterns.builtin(.breakpoint_number).?.search(&match, last.?)) std.fmt.parseInt(u32, match.group(1).?, 10) catch null else null;
             const tracking = if (number) |found| session.onHit(found) != c.LP_ON_HIT_BREAK else false;

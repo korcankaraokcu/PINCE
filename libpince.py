@@ -4230,10 +4230,10 @@ class Tracer:
                             break
                     except Exception:
                         pass
-                if self.step_mode == typedefs.STEP_MODE.SINGLE_STEP:
-                    step_instruction()
-                elif self.step_mode == typedefs.STEP_MODE.STEP_OVER:
-                    step_over_instruction()
+                step = _lib.lp_step_over if self.step_mode == typedefs.STEP_MODE.STEP_OVER else _lib.lp_step_instruction
+                if _check(step(_session), _Status.ENGINE_ERROR) != _Status.OK:
+                    logger.warning("GDB refused to step, stopping trace")
+                    break
                 while debugcore.inferior_status == typedefs.INFERIOR_STATUS.RUNNING and not (self.cancel or lost()):
                     wait_for_stop(0.1)
         except Exception:
