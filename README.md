@@ -28,17 +28,17 @@ Read [Features](#features) part of the project to see what is done and [Roadmap]
 - **Libpince Engine:** Powerful scripting engine built-in that allows you to perform advanced tasks such as code injection
 - **Background Execution:** PINCE uses background execution by default, allowing users to run GDB commands while process is running
 - **Variable Inspection & Modification**
-  * **CheatEngine-like value type support:** Currently supports all types of CE and memscan along with extended strings(utf-8, utf-16, utf-32)
+  * **CheatEngine-like value type support:** Supports integers, floats, strings(ascii, utf-8, utf-16, utf-32), byte arrays and bitfields
   * **BitField support:** Similarly to CE's `Binary`, read and edit 1–64 bit fields at any bit offset as signed, unsigned or hexadecimal values without altering surrounding bits
   * **Symbol Recognition:** See [here](https://github.com/korcankaraokcu/PINCE/wiki/GDB-Expressions)
   * **Automatic Variable Allocation:** See [here](https://github.com/korcankaraokcu/PINCE/wiki/GDB-Expressions#allocation-using-expressions)
   * **Dynamic Address Table:** Supports drag&drop, recursive copy&pasting&inserting and many more
-  * **Smart casting:** PINCE lets you modify multiple different-type values together as long as the input is parsable. All parsing/memory errors are directed to the terminal
+  * **Smart casting:** PINCE lets you modify multiple different-type values together as long as the input is parsable. All parsing/memory errors are logged to the terminal and `/var/log/pince.log`
   * **Variable Locking:** PINCE lets you freeze(constantly write a value to memory cell) variables
 - **Sessions:** Save and restore your work as a session file (**`.pct`**), including the address table, bookmarks, free-form session notes and structures. You can browse and share these tables in the community [PCT-archive](https://github.com/PINCE-org/PCT-archive)
 - **Memory View**
   * **Assembler:** PINCE uses AsmJit and AsmTK to assemble code on the fly
-  * **Dissect Code:** You can dissect desired memory regions to find referenced calls, jumps and strings. Disassemble screen will automatically handle the referenced data and show you if there's a referenced address in the current disassemble view. It can be used from **`Tools -> Dissect Code`** in the MemoryView window. Using its hotkey instead in the MemoryView window automatically dissects the currently viewed region. You can separately view referenced calls and strings after the search from **`View -> Referenced Calls/Strings`**. *Note: If you decide to uncheck 'Discard invalid strings' before the search, PINCE will try to search for regular pointers as well*
+  * **Dissect Code:** You can dissect desired memory regions to find referenced calls, jumps and strings. Disassemble screen will automatically handle the referenced data and show you if there's a referenced address in the current disassemble view. It can be used from **`Tools -> Dissect Code`** in the MemoryView window. Using its hotkey(**`Ctrl+D`**) instead in the MemoryView window automatically dissects the currently viewed region. You can separately view referenced calls and strings after the search from **`View -> Referenced Calls/Strings`**. *Note: If you decide to uncheck 'Discard invalid strings' before the search, PINCE will try to search for regular pointers as well*
   * **Bookmarking:** Bookmark menu is dynamically created when right clicked in the disassemble screen. PINCE also lets you set an unlimited number of bookmarks. List of bookmarks can also be viewed from **`View -> Bookmarks`** in the MemoryView window. Commenting on an address automatically bookmarks it
   * **Modify on the fly:** PINCE lets you modify registers on the fly. Check [GDB expressions in the Wiki page](https://github.com/korcankaraokcu/PINCE/wiki/GDB-Expressions) for additional information
   * **Instructions Search:** You can search instructions with PCRE2 regular expressions. To use this feature, click **`Tools -> Search Instructions`** in the MemoryView window
@@ -64,7 +64,13 @@ Read [Features](#features) part of the project to see what is done and [Roadmap]
 - **Code Injection**
   * **Run-time injection:** Both native `.so` injection and WINE/Proton DLL injection are supported. In the MemoryView window, click **`Tools -> Inject .so file`** or **`Tools -> Inject DLL file`** to select the file
 - **GDB Console:** You can use the GDB Console to interact with GDB, it's on the top right in main window
-- **libpince library:** PINCE provides a reusable python library. You can either read the code or check the [Github Pages](https://korcankaraokcu.github.io/PINCE/) for documentation. Additionally, libpince can be used via console by following [these instructions](https://github.com/korcankaraokcu/PINCE/issues/232#issuecomment-1872906700).
+- **libpince library:** PINCE's backend is a reusable library written in Zig. You can use it through its C API ([libpince.h](libpince/libpince.h)) or its Python binding ([libpince.py](libpince.py)), the binding's documentation is on [GitHub Pages](https://korcankaraokcu.github.io/PINCE/). To try the binding in a console, run `sudo .venv/bin/python3 -B` in the folder of your local install and attach to a process:
+  ```python
+  from libpince import debugcore, utils
+  pid = utils.search_processes("process name")[0][0]
+  debugcore.attach(pid)
+  debugcore.interrupt_inferior()  # debugcore.continue_inferior() lets it run again
+  ```
 
 # Installing and running PINCE
 ### Users
@@ -85,9 +91,6 @@ sh PINCE/install.sh
 - Make sure to check our [Officially supported platforms](#officially-supported-platforms) section below. Our installer might not work on distros that are not listed there, but it will still try to install using some package managers, just follow the on-screen instructions.
 - If installer fails trying to install on an unsupported distro, you're on your own on trying to get the local dev environment up and running. Check `install.sh` to get an idea about what you might need.
 - If you'd like to uninstall PINCE, just delete this folder, almost everything is installed locally. Config and user files of PINCE can be found in "~/.config/PINCE", you can manually delete them as well if you want.
-
-### Notes
-- Check https://github.com/korcankaraokcu/PINCE/issues/116 for a possible fix if you encounter `'GtkSettings' has no property named 'gtk-fallback-icon-theme'`
 
 # Officially supported platforms
 ### AppImage
