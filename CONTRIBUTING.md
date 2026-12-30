@@ -4,6 +4,7 @@
 - [install.sh](./install.sh) - Installation script
 - [compile_ts.sh](./compile_ts.sh) - Gathers translation information from various sources and compiles them into ts files
 - [fix_ts.py](./fix_ts.py) - Fixes line information issue, used within [compile_ts.sh](./compile_ts.sh)
+- [ci/package.sh](./ci/package.sh) - Builds the AppImage
 - [GUI](./GUI) - Contains Qt Designer forms and their respective codes along with utility functions and custom Qt classes
 - [media](./media) - Contains media files such as logos and icons
 - [tr](./tr) - Contains translation constants
@@ -24,7 +25,12 @@
   - [lists.zig](./libpince/lists.zig) - Contains the list type that's used for returning multiple results
   - [msgpack.zig](./libpince/msgpack.zig) - MessagePack encoder and decoder, used for communicating with GDB and the Mono collector
   - [abi.zig](./libpince/abi.zig) - Contains helpers for the C API such as error codes and struct handling
-  - [gdbextensions.py](./libpince/gdbextensions.py) - Contains custom GDB commands
+  - [gdbextensions.py](./libpince/gdbextensions.py) - Contains custom GDB commands, it's embedded into `libpince.so` so libpince has to be recompiled after changing it
+  - [asmtk_shim.cpp](./libpince/asmtk_shim.cpp) - Makes AsmTK, the assembler we use, callable from Zig
+  - [build.zig](./libpince/build.zig) - Build script of the library and the collector libraries
+  - [build.zig.zon](./libpince/build.zig.zon) - List of the dependencies along with their versions
+  - [libpince.map](./libpince/libpince.map) - Makes sure that only our own functions are exported from `libpince.so`
+  - [libmemscan](https://github.com/brkzlr/libmemscan) - Memory scanning library that's used by scancore, included as a submodule
 
 **About GUI file structure**: All GUI logic is kept in its respective folder and the GUI folder follows this structure:
 ```
@@ -60,7 +66,7 @@ Any discussions, whether it's to explain code, other PR interaction and/or anyth
 Failure to respect any of the rules laid above will result in an instant PR closure, no exceptions. Repeated offences will result in a repository ban.
 
 # Code Checking
-Make good use of `python -m compileall -q .` to ensure all of the Python files do not have syntax or parsing errors before you submit a commit or PR that contains Python files changes.
+Make good use of `python -m compileall -q -x zig-pkg .` to ensure all of the Python files do not have syntax or parsing errors before you submit a commit or PR that contains Python files changes. The `zig-pkg` folder has the dependencies of libpince, some of their Python files don't compile.
 
 Same goes for shell scripts: run `sh -n yourscript.sh` to catch syntax errors and `shellcheck -s sh yourscript.sh` to catch portability problems before you submit. Keep in mind that `shellcheck` only sees the file you hand it, so scripts that get generated inside heredocs (such as the gdb wrapper and `AppRun.sh` in [ci/package.sh](./ci/package.sh)) need to be extracted and checked separately.
 
@@ -69,9 +75,9 @@ Same goes for shell scripts: run `sh -n yourscript.sh` to catch syntax errors an
 
 Formatting style is [Black](https://github.com/psf/black) defaults, except line length is 150. You can use Black without parameters since we already use `pyproject.toml` for this setting.
 
-***You must format the files you changed using Black before you open a PR!*** Please do not format automatically generated files under GUI folder. Your changes will be overwritten by Qt Designer. More info at [UI Files](#ui-files)
+***You must format the files you changed using Black before you open a PR!*** Please do not format automatically generated files under GUI folder. Your changes will be overwritten by [ui_to_py.sh](./GUI/ui_to_py.sh). More info at [UI Files](#ui-files)
 - Max characters per line: 150
-- Variable naming for libpince:
+- Variable naming for the Python files of libpince:
   - Classes: PascalCase
   - Class members: snake_case
   - Variables: snake_case
@@ -103,7 +109,7 @@ So, to have an idea about the type of the variable we are working with, I've com
 It could maybe replaced with something else after a refactorization
 
 # Shell Scripts
-***All `.sh` files must be POSIX shell compatible.*** Every script in the repository uses `#!/bin/sh`, which is not guaranteed to be bash. It's [dash](https://wiki.ubuntu.com/DashAsBinSh) on Debian and Ubuntu and busybox `ash` on some minimal systems, so bash-only syntax will break PINCE for those users even when it runs fine on your machine.
+***All `.sh` files must be POSIX shell compatible.*** Every script in the repository uses `#!/bin/sh`, which is not guaranteed to be bash. It's [dash](https://wiki.debian.org/Shell) on Debian and Ubuntu and busybox `ash` on some minimal systems, so bash-only syntax will break PINCE for those users even when it runs fine on your machine.
 
 These do not work in a POSIX shell, so don't use them:
 - `mapfile`/`readarray`, arrays and `"${array[@]}"`
@@ -119,7 +125,7 @@ Watch out for these in particular, because they fail *silently* rather than erro
 Utilities matter too, not just syntax. Not every system ships GNU coreutils, so prefer POSIX utilities and options. For example, use `env` instead of `printenv` and avoid non-POSIX flags such as `env -0`.
 
 # Documentation
-We use Google style documentation and type hints. A good example would be `get_breakpoints_in_range` function in [libpince.py](./libpince.py). libpince.py has 100% documentation coverage so a pull request regarding libpince has to be documented. For other places, it's enough to document the parts you think that'd be confusing to read later on. You are not obliged to document everything in other places as we are also quite lax with it
+We use Google style documentation and type hints. A good example would be `get_breakpoints_in_range` function in [libpince.py](./libpince.py). Almost all functions in libpince.py are documented so a pull request regarding libpince has to be documented too. For other places, it's enough to document the parts you think that'd be confusing to read later on. You are not obliged to document everything in other places as we are also quite lax with it
 
 We use Sphinx to automatically generate html files from the docs and napoleon extension to convert Google style docs to reStructuredText. To test locally, `cd` into the [docs](./docs) directory and execute `sh install_sphinx.sh`. This will install Sphinx and its extensions within the venv. After this, You can modify [source files](./docs/source) and then build html files with `sh build_html.sh` to test your changes. To create source files for multiple modules automatically, `sphinx-apidoc` can be used. For single modules, you can edit the source files manually
 
@@ -146,9 +152,6 @@ This script fixes inconsistencies between Qt6 Linguist and pylupdate6, also remo
 When asked to recompile libpince, enter no
 
 Make sure that you read the comments in [tr.py](./tr/tr.py). Some of the translations have caveats that might interest you
-
-About the untranslated parts of the code, such as context menus of libpince reference widget. You'll see that some of the code serves as a placeholder that'll be
-removed or replaced in the future. These are not marked as translatable as translating them would be a waste of time
 
 **ATTENTION:** Make sure you read this part even if you aren't a translator:  
 If you create or delete any Qt related string (for example, ui forms or translation constants in [tr.py](./tr/tr.py)), you must run [compile_ts.sh](./compile_ts.sh) so it updates the translations.
@@ -198,10 +201,6 @@ OSError and ValueError exceptions. For instance:
 ```
 OSError handles I/O related errors and ValueError handles the off_t limit error that prints "cannot fit 'int' into an offset-sized integer"
 
-- 12/09/2018 - All namedtuples must have the same field name with their variable names. This makes the namedtuple transferable via pickle. For instance:
-```python
-    tuple_examine_expression = collections.namedtuple("tuple_examine_expression", "all address symbol")
-```
 - 06/10/2016 - HexView section of MemoryViewWindow.ui: Changed listWidget_HexView_Address to tableWidget_HexView_Address in order to prevent possible future visual bugs.
 Logically, it should stay as a listwidget considering its functionality. But it doesn't play nice with the other neighboring tablewidgets in different pyqt versions,
 forcing me to use magic numbers for adjusting, which is a bit hackish
@@ -210,7 +209,7 @@ forcing me to use magic numbers for adjusting, which is a bit hackish
 So, after learning how to contribute, you are wondering where to start now. You can either search for `TODO` within the code or pick up any task from the roadmap below.
 These tasks are ordered by importance but feel free to pick any of them. Further details can be discussed in the PINCE discord server
 - Libpince support for Java (symbol recognition, calling functions, dissect obj tree etc.)
-- Extend documentation to GUI parts. Libpince has 100% documentation coverage but GUI doesn't
+- Extend documentation to GUI parts. Almost all of libpince is documented but GUI isn't
 - Flowcharts based on disassembled output
 - Consider implementing a GUI for catchpoints(syscall, fork, exec etc.). Signal handling already has a GUI(HandleSignals widget), but the remaining catchpoint types are still done via the GDB Console
 - Implement unrandomizer
@@ -237,6 +236,6 @@ Implement a flexible input field for the execution count. For instance, 2^x only
 - ~~Consider removing the command file layer of IPC system for debugcore.send_command to speed up things~~
 [Update-29/04/2018 : Delaying this until GDB/MI implements a native multiline command feature or improves ```interpreter-exec``` command to cover every single multiline command type(including ```define``` commands)]
 - Implement developer mode in settings. Developer mode will include features like dissection of GUI elements on events such as mouse-over
-- Add ability to include non-absolute calls for dissect code feature(i.e call rax). Should be considered after the first version release. Might be useful for multi-breakpoint related features
+- Add ability to include non-absolute calls for dissect code feature(i.e call rax). Might be useful for multi-breakpoint related features
 - Provide information about absolute addresses in disassemble screen
-- All tables that hold large amount of data should only update the visible rows(check ```disassemble_check_viewport``` for an example
+- All tables that hold large amount of data should only update the visible rows(check ```disassemble_check_viewport``` for an example)
