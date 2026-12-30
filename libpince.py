@@ -1076,7 +1076,7 @@ def resolve_mapped_path(pid: int, mapped_path: str) -> str:
     """Resolves a path from an inferior's /proc/PID/maps into one PINCE can open.
 
     Sandboxed inferiors (Flatpak, Steam pressure-vessel) report library paths in their own mount namespace
-    (e.g. /run/host/usr/lib/libc.so.6) which don't exist in PINCE's namespace.
+    (e.g. /run/host/usr/lib/libc.so.6) which don't exist or are a different file in PINCE's namespace.
     Going through /proc/PID/root resolves the exact file the inferior mapped regardless of the sandbox.
 
     Args:
@@ -1084,8 +1084,8 @@ def resolve_mapped_path(pid: int, mapped_path: str) -> str:
         mapped_path (str): A file path as it appears in the inferior's /proc/PID/maps
 
     Returns:
-        str: mapped_path if it's directly readable, else the /proc/PID/root path to the same file,
-        falling back to mapped_path if neither exists.
+        str: mapped_path if it's the file the inferior mapped, else the /proc/PID/root path to that file,
+        falling back to mapped_path if that one doesn't exist.
     """
     return os.fsdecode(_text_of(_lib.lp_resolve_mapped_path, safe_int_cast(pid), os.fsencode(mapped_path)))
 

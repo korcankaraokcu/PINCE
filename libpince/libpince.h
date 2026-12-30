@@ -396,7 +396,7 @@ LP_API lp_status lp_module_at(const lp_list* list, size_t index, lp_module* out)
 LP_API lp_status lp_module_find(uint32_t pid, const char* name_pattern, uint64_t* out_load_bias, char* path_buf,
     size_t path_cap, size_t* path_len);
 
-// Library paths of sandboxed processes (Flatpak, Steam pressure-vessel) might not exist outside of the sandbox.
+// Library paths of sandboxed processes (Flatpak, Steam pressure-vessel) might not exist or might be a different file outside of the sandbox.
 // Use this to convert a path from their maps into one that we can open.
 LP_API lp_status lp_resolve_mapped_path(uint32_t pid, const char* mapped_path, char* buf, size_t buf_cap,
     size_t* out_len);

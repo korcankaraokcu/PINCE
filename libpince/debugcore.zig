@@ -771,7 +771,8 @@ export fn lp_open_process(handle: ?*c.lp_session, pid: u32) c_int {
             ranges.append(gpa, .{ region.start, region.end }) catch return c.LP_OUT_OF_MEMORY;
         }
 
-        const file = Dir.cwd().openFile(utils.io, module orelse break :static false, .{}) catch break :static false;
+        var storage: [Dir.max_path_bytes]u8 = undefined;
+        const file = Dir.cwd().openFile(utils.io, utils.resolveMapped(pid, module orelse break :static false, &storage), .{}) catch break :static false;
         defer file.close(utils.io);
         var bytes: [4]u8 = undefined;
         const magic = bytes[0 .. file.readPositionalAll(utils.io, &bytes, 0) catch break :static false];

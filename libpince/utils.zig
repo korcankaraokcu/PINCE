@@ -713,10 +713,11 @@ fn regionList(pid: u32, filter: ?patterns.Regex, attribute: usize) Error!*c.lp_l
 }
 
 pub fn resolveMapped(pid: u32, mapped: []const u8, storage: []u8) []const u8 {
-    if (Dir.cwd().statFile(io, mapped, .{})) |_| return mapped else |_| {}
     const rooted = std.mem.print(storage, "/proc/{d}/root{s}", .{ pid, mapped }) catch return mapped;
-    _ = Dir.cwd().statFile(io, rooted, .{}) catch return mapped;
-    return rooted;
+    const theirs = Dir.cwd().statFile(io, rooted, .{}) catch return mapped;
+    const ours = Dir.cwd().statFile(io, mapped, .{}) catch return rooted;
+    // A sandboxed game can have a different file at the same path.
+    return if (ours.inode == theirs.inode and ours.size == theirs.size) mapped else rooted;
 }
 
 pub export fn lp_elf_dynamic_symbols(
