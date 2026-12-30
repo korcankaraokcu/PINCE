@@ -217,9 +217,9 @@ These tasks are ordered by importance but feel free to pick any of them. Further
 - Implement auto-ESP&aimbot
 - Implement thread info widget
 - Write at least one test for each function in libpince
-- Refactorize memory write/read functions
-  - ReferencedStringsWidget refreshes the cache every time the comboBox_ValueType changes, this creates serious performance issues if total results are more than 800k.
-  Only update the visible rows to prevent this(check ```disassemble_check_viewport``` for an example)
+- Improve the tables in the GUI
+  - All tables that hold large amount of data should only update the visible rows(check [PointerScanModel](./GUI/AbstractTableModels/PointerScanModel.py) for an example).
+  Referenced Strings, Referenced Calls, Functions Info, Search Instructions and Memory Regions still fill every row, this creates serious performance issues if there are too many results
   - Implement same system for the TrackBreakpointWidget if necessary. Do performance tests
   - Put a warning for users about replacement bytes for non UTF-8 types
 - Implement "Investigate Registers" button to gather information about the addresses registers point to
@@ -233,9 +233,6 @@ Implement a flexible input field for the execution count. For instance, 2^x only
 - Implement a pseudo-terminal for the inferior like edb does(idk if necessary, we don't usually target CLI games, up to debate)
 - Try to optimize TrackBreakpoint and TrackWatchpoint return data structures further, adding an id field might simplify traversing of the tree, performance tests are required
 - Implement extra MemoryViewWindow tabs(not really critical right now, up to debate)
-- ~~Consider removing the command file layer of IPC system for debugcore.send_command to speed up things~~
-[Update-29/04/2018 : Delaying this until GDB/MI implements a native multiline command feature or improves ```interpreter-exec``` command to cover every single multiline command type(including ```define``` commands)]
 - Implement developer mode in settings. Developer mode will include features like dissection of GUI elements on events such as mouse-over
 - Add ability to include non-absolute calls for dissect code feature(i.e call rax). Might be useful for multi-breakpoint related features
 - Provide information about absolute addresses in disassemble screen
-- All tables that hold large amount of data should only update the visible rows(check ```disassemble_check_viewport``` for an example)
