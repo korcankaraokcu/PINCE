@@ -141,11 +141,12 @@ def send_to_pince(contents_send: Any) -> None:
         send_file_handle.write(pack(contents_send))
 
 
-# gdb.execute returns most of the output as escaped GDB/MI records, the console interpreter returns it as readable text.
+# GDB 18+ needs the console interpreter to return readable text instead of escaped GDB/MI records, older versions return nothing with it.
 def execute_console(command: str) -> str:
-    escaped = command.replace("\\", "\\\\").replace('"', '\\"')
+    if gdb.execute("echo 1", to_string=True) != "1":
+        command = 'interpreter-exec console "' + command.replace("\\", "\\\\").replace('"', '\\"') + '"'
     try:
-        return gdb.execute(f'interpreter-exec console "{escaped}"', to_string=True)
+        return gdb.execute(command, to_string=True)
     except UnicodeDecodeError as e:
         return e.object.decode("utf-8", "replace")
 
