@@ -63,7 +63,7 @@ chmod +x "$DEPLOYTOOL" linuxdeploy-plugin-conda.sh || exit_on_failure
 # Conda ships its own copies of those and wins some SONAMEs while the host wins others, breaking the GTK platform theme when the versions differ.
 printf '%s\n' 'channels: [conda-forge]' 'default_channels: []' > conda-appimage.yml || exit_on_failure
 CONDARC="$PWD/conda-appimage.yml" PIP_REQUIREMENTS="--only-binary=:all: -r ../requirements.txt" \
-	CONDA_PACKAGES="python=3.14.6;gdb=17.2;xcb-util-cursor;ca-certificates" "$DEPLOYTOOL" --appdir AppDir -pconda || exit_on_failure
+	CONDA_PACKAGES="python=3.14.6;gdb=18.1;xcb-util-cursor;ca-certificates" "$DEPLOYTOOL" --appdir AppDir -pconda || exit_on_failure
 
 # The wheels ship the whole of Qt, so walk the ELF dependencies of the modules a widgets app actually loads and delete everything unreachable,
 # dropping Quick, QML, 3D, Multimedia/ffmpeg and Designer.
