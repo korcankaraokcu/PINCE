@@ -24,22 +24,34 @@ exit_on_error() {
 }
 
 fetch_zig() {
-	if [ ! -f ".zig/zig" ]; then
-		echo "Downloading Zig v0.17.1"
+	ZIG="$SCRIPTDIR/.zig/zig"
+	ZIG_VERSION="0.17.1"
+	if [ "$("$ZIG" version 2>/dev/null)" != "$ZIG_VERSION" ]; then
+		echo "Downloading Zig v$ZIG_VERSION"
 		mkdir -p .zig || return 1
-		curl -L -o .zig/zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-		tar xf .zig/zig.tar.xz -C .zig --strip-components 1 --wildcards "*/lib" "*/zig"
+		curl -fL -o .zig/zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz" || return 1
+		rm -rf .zig/lib .zig/zig
+		tar xf .zig/zig.tar.xz -C .zig --strip-components 1 --wildcards "*/lib" "*/zig" || return 1
 		rm .zig/zig.tar.xz
 	fi
-	ZIG="$SCRIPTDIR/.zig/zig"
+	return 0
+}
+
+fetch_libmemscan() {
+	LIBMEMSCAN="libpince/libmemscan"
+	WANTED=$(git rev-parse "HEAD:$LIBMEMSCAN") || return 1
+	if [ -e "$LIBMEMSCAN/.git" ]; then
+		# Only update an older version without changes, everything else can be somebody's work.
+		git -C "$LIBMEMSCAN" diff --quiet HEAD || return 0
+		git -C "$LIBMEMSCAN" cat-file -e "$WANTED" 2>/dev/null || git -C "$LIBMEMSCAN" fetch || return 1
+		git -C "$LIBMEMSCAN" merge-base --is-ancestor HEAD "$WANTED" || return 0
+	fi
+	git submodule update --init --recursive "$LIBMEMSCAN" || return 1
 	return 0
 }
 
 build_libpince() {
-	git submodule init libpince/libmemscan || return 1
-	if [ ! -e "libpince/libmemscan/.git" ]; then
-		git submodule update --init --recursive libpince/libmemscan || return 1
-	fi
+	fetch_libmemscan || return 1
 	if [ -f "libpince/libpince.so" ] && [ -z "$PINCE_LIB_ONLY" ]; then
 		echo "Recompile libpince? [y/n]"
 		read -r answer
