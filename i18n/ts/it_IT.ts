@@ -3410,6 +3410,12 @@ Do you want to keep the current session with the new process?</source>
     </message>
     <message>
         <location filename="../../tr/tr.py" line="0" />
+        <source>The static field is 0 right now.
+If the game didn't use this class yet, its value will show up by itself once it does.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../tr/tr.py" line="0" />
         <source>(type could not be resolved)</source>
         <translation type="unfinished" />
     </message>

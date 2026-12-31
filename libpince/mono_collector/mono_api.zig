@@ -52,7 +52,6 @@ const FnParamCount = *const fn (?*anyopaque) callconv(CC) u32;
 const FnVtable = *const fn (?*anyopaque, ?*anyopaque) callconv(CC) ?*anyopaque;
 const FnStaticData = *const fn (?*anyopaque) callconv(CC) ?*anyopaque;
 const FnValueSize = *const fn (?*anyopaque, ?*u32) callconv(CC) c_int;
-const FnClassInit = *const fn (?*anyopaque) callconv(CC) void;
 const FnFree = *const fn (?*anyopaque) callconv(CC) void;
 const FnInvoke = *const fn (?*anyopaque, ?*anyopaque, ?[*]?*anyopaque, *?*anyopaque) callconv(CC) ?*anyopaque;
 const FnTypeType = *const fn (?*anyopaque) callconv(CC) c_int;
@@ -99,7 +98,6 @@ const MonoApi = struct {
     class_vtable: FnVtable,
     vtable_get_static_field_data: FnStaticData,
     class_value_size: ?FnValueSize,
-    runtime_class_init: ?FnClassInit,
     class_from_type: ?FnP_P,
     free: ?FnFree,
     runtime_invoke: ?FnInvoke = null,
@@ -150,7 +148,6 @@ pub fn load(allocator: std.mem.Allocator) !?rt.Backend {
         .class_vtable = try req(FnVtable, mod, "mono_class_vtable"),
         .vtable_get_static_field_data = try req(FnStaticData, mod, "mono_vtable_get_static_field_data"),
         .class_value_size = opt(FnValueSize, mod, "mono_class_value_size"),
-        .runtime_class_init = opt(FnClassInit, mod, "mono_runtime_class_init"),
         .class_from_type = opt(FnP_P, mod, "mono_class_from_mono_type"),
         .free = opt(FnFree, mod, "mono_free"),
         .runtime_invoke = opt(FnInvoke, mod, "mono_runtime_invoke"),
@@ -334,7 +331,6 @@ fn monoStaticAddr(ctx: *anyopaque, klass_u: u64, field_u: u64, e: *Encoder) !voi
     const vt = m.class_vtable(m.root_domain, klass);
 
     if (vt == null) return error.NoVtable;
-    if (m.runtime_class_init) |ci| ci(vt);
 
     const base = m.vtable_get_static_field_data(vt);
     const off = m.field_get_offset(fld);

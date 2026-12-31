@@ -4717,6 +4717,9 @@ class MonoClient:
         return self._number(_lib.lp_mono_compile_method, method=method)
 
     def static_field_address(self, klass: int, field: int) -> int:
+        """Return the address of a static field.
+        With Mono the field stays 0 until the game uses the class for the first time and runs its static constructor.
+        """
         return self._number(_lib.lp_mono_static_field_address, klass=klass, field=field)
 
     def class_info(self, klass: int) -> dict:

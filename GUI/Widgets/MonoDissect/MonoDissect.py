@@ -356,6 +356,7 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
                 self.add_to_table_requested.emit(fld["name"], hex(address))
             elif chosen == action_copy:
                 QApplication.clipboard().setText(utils.upper_hex(hex(address)))
+            self._check_static_field(client, payload["class"], fld, address)
             return
         offsets = payload.get("offsets", [fld["offset"]])
         instance_base = payload.get("instance_base")
@@ -391,8 +392,24 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
                 return
             pointer = typedefs.PointerChainRequest(hex(base), offsets)
             self.add_to_table_requested.emit(f"{root_class.get('name', '?')}.{fld['name']}", pointer)
+            self._check_static_field(client, root_class, root, base)
         elif chosen == action_copy:
             QApplication.clipboard().setText(utils.upper_hex(hex(fld["offset"])))
+
+    def _check_static_field(self, client: monocore.MonoClient, klass_info: dict, fld: dict, address: int) -> None:
+        """Tell the user why a static field is empty if the game might not have used its class yet."""
+        if client.kind != "mono":
+            return
+        try:
+            has_constructor = any(method["name"] == ".cctor" for method in client.methods(klass_info["klass"]))
+        except monocore.MonoError:
+            return
+        try:
+            bits = len(monocore.pack_value(fld["tag"], 0)) * 8
+        except monocore.MonoError:
+            bits = 32 if debugcore.effective_arch == typedefs.INFERIOR_ARCH.ARCH_32 else 64
+        if has_constructor and debugcore.read_memory(address, typedefs.IntegerValueType(bits)) == 0:
+            QMessageBox.information(self, tr.INFO, tr.MONO_STATIC_EMPTY)
 
     def _instance_address_expr(self, instance_base: int, offsets: list[int]) -> "str | typedefs.PointerChainRequest":
         """Address for a drilled field on a concrete instance: one hop is absolute,

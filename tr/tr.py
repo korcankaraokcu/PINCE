@@ -402,6 +402,7 @@ class TranslationConstants(QObject):
     MONO_INVOKE_FIND_INSTANCE = QT_TR_NOOP("Find instance...")
     MONO_INVOKE_PICK_INSTANCE = QT_TR_NOOP("Select a live instance:")
     MONO_STATIC_UNAVAILABLE = QT_TR_NOOP("Static field address is unavailable for this runtime")
+    MONO_STATIC_EMPTY = QT_TR_NOOP("The static field is 0 right now.\nIf the game didn't use this class yet, its value will show up by itself once it does.")
     MONO_DRILL_UNRESOLVABLE = QT_TR_NOOP("(type could not be resolved)")
     MONO_DRILL_MAX_DEPTH = QT_TR_NOOP("(maximum drill depth reached)")
     MONO_FIND_INSTANCES = QT_TR_NOOP("Find Instances")
