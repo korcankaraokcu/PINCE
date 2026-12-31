@@ -456,7 +456,7 @@
                  </widget>
                 </item>
                 <item>
-                 <widget class="QDoubleSpinBox" name="doubleSpinBox_Speedhack">
+                 <widget class="DoubleSpinBox" name="doubleSpinBox_Speedhack">
                   <property name="enabled">
                    <bool>false</bool>
                   </property>
@@ -685,6 +685,11 @@
    <class>AddressTree</class>
    <extends>QTreeWidget</extends>
    <header location="global">GUI.TreeWidgets.AddressTree</header>
+  </customwidget>
+  <customwidget>
+   <class>DoubleSpinBox</class>
+   <extends>QDoubleSpinBox</extends>
+   <header location="global">GUI.Utils.utilwidgets</header>
   </customwidget>
  </customwidgets>
  <resources/>

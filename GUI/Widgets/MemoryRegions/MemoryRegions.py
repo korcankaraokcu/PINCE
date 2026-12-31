@@ -39,7 +39,7 @@ class MemoryRegionsWidget(QWidget, Ui_Form):
             file_name = os.path.split(path)[1]
             address_list = region_dict.get(file_name, [])
             try:
-                region_index = address_list.index("0x" + start)
+                region_index = address_list.index(start)
             except ValueError:
                 region_index = 0
             address = start + "-" + end

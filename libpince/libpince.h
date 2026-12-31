@@ -661,10 +661,6 @@ LP_API lp_status lp_evaluate(lp_session* session, const char* expression, int ca
 
 LP_API lp_status lp_set_convenience_variable(lp_session* session, const char* name, const char* value);
 
-// Adds 0x to the numbers that don't have it, for example "$rax+10" becomes "$rax+0x10". Ignores indices and symbols.
-LP_API lp_status lp_expression_to_hex(lp_session* session, const char* expression, char* buf, size_t buf_cap,
-    size_t* out_len);
-
 typedef struct {
 	uint32_t struct_size;
 	uint8_t has_address;

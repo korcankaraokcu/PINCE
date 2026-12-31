@@ -116,7 +116,7 @@
                      </widget>
                     </item>
                     <item>
-                     <widget class="QSpinBox" name="spinBox_UpdateInterval">
+                     <widget class="SpinBox" name="spinBox_UpdateInterval">
                       <property name="minimum">
                        <number>100</number>
                       </property>
@@ -170,7 +170,7 @@
                      </widget>
                     </item>
                     <item>
-                     <widget class="QSpinBox" name="spinBox_FreezeInterval">
+                     <widget class="SpinBox" name="spinBox_FreezeInterval">
                       <property name="minimum">
                        <number>100</number>
                       </property>
@@ -523,7 +523,7 @@ Patterns at former positions have higher priority if regex is off</string>
                 </widget>
                </item>
                <item>
-                <widget class="QSpinBox" name="spinBox_InstructionsPerScroll"/>
+                <widget class="SpinBox" name="spinBox_InstructionsPerScroll"/>
                </item>
                <item>
                 <spacer name="horizontalSpacer_6">
@@ -763,6 +763,13 @@ Patterns at former positions have higher priority if regex is off</string>
    </item>
   </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>SpinBox</class>
+   <extends>QSpinBox</extends>
+   <header location="global">GUI.Utils.utilwidgets</header>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections>
   <connection>

@@ -77,7 +77,7 @@ class BreakpointInfoWidget(QTabWidget, Ui_TabWidget):
         if hit_count_dialog.exec():
             count = hit_count_dialog.get_values()[0]
             try:
-                count = int(count)
+                count = int(count, 0)
             except ValueError:
                 QMessageBox.information(self, tr.ERROR, tr.HIT_COUNT_ASSERT_INT)
             else:

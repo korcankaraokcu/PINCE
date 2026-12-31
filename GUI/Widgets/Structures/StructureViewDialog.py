@@ -30,8 +30,7 @@ class StructureViewDialog(QDialog, Ui_Dialog):
         states.process_signals.exit.connect(self.close)
 
         self.structure_name = structure_name
-        base_address = base_address.strip()
-        self.base_expr = debugcore.convert_to_hex(base_address) if base_address else ""
+        self.base_expr = base_address.strip()
         resolved = debugcore.examine_expression(self.base_expr).address if self.base_expr else None
         self.base = int(resolved, 0) if resolved else 0
 

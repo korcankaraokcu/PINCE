@@ -44,13 +44,13 @@ class PointerChainOffset(QFrame):
     def on_offset_arrow_clicked(self, offsetTextWidget: QLineEdit, operator_func: Callable) -> None:
         offsetText = offsetTextWidget.text()
         try:
-            offsetValue = int(offsetText, 16)
+            offsetValue = int(offsetText, 0)
             # first parent is the widget_pointer, second parent is the ManualAddressDialog
             dialog = self.parent().parent()
             sizeVal = (dialog.get_type_size() or 1) if hasattr(dialog, "get_type_size") else 1
             offsetValue = operator_func(offsetValue, sizeVal)
         except ValueError:
-            offsetValue = 0
+            return
         offsetTextWidget.setText(utils.upper_hex(hex(offsetValue)))
 
     def offset_changed(self) -> None:

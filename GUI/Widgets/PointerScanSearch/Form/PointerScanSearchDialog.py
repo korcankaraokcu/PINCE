@@ -115,7 +115,7 @@ class Ui_Dialog(object):
         self.label_Depth = QtWidgets.QLabel(parent=self.verticalWidget_AdvOptions)
         self.label_Depth.setObjectName("label_Depth")
         self.horizontalLayout_Depth.addWidget(self.label_Depth)
-        self.spinBox_Depth = QtWidgets.QSpinBox(parent=self.verticalWidget_AdvOptions)
+        self.spinBox_Depth = SpinBox(parent=self.verticalWidget_AdvOptions)
         self.spinBox_Depth.setMinimum(1)
         self.spinBox_Depth.setProperty("value", 5)
         self.spinBox_Depth.setObjectName("spinBox_Depth")
@@ -173,7 +173,7 @@ class Ui_Dialog(object):
         self.checkBox_MaxResults.setChecked(False)
         self.checkBox_MaxResults.setObjectName("checkBox_MaxResults")
         self.horizontalLayout_MaxResults.addWidget(self.checkBox_MaxResults)
-        self.spinBox_MaxResults = QtWidgets.QSpinBox(parent=self.verticalWidget_AdvOptions)
+        self.spinBox_MaxResults = SpinBox(parent=self.verticalWidget_AdvOptions)
         self.spinBox_MaxResults.setSuffix("")
         self.spinBox_MaxResults.setMinimum(1)
         self.spinBox_MaxResults.setMaximum(999999999)
@@ -231,3 +231,4 @@ class Ui_Dialog(object):
         self.spinBox_LastOffset.setPrefix(_translate("Dialog", "0x"))
         self.checkBox_MaxResults.setText(_translate("Dialog", "Max Results"))
         self.checkBox_Module.setText(_translate("Dialog", "Module Bases Only"))
+from GUI.Utils.utilwidgets import SpinBox

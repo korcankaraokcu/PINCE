@@ -586,9 +586,11 @@ Patterns at former positions have higher priority if regex is off</source>
         <translation>成员</translation>
     </message>
     <message>
+        <location filename="../../GUI/Widgets/Structures/Form/StructureViewDialog.ui" line="0" />
+        <location filename="../../GUI/Widgets/Structures/Form/StructureEditorDialog.ui" line="0" />
         <location filename="../../GUI/Widgets/Structures/Form/MemberEditorDialog.ui" line="0" />
-        <source>Offset (hex)</source>
-        <translation>偏移量（十六进制）</translation>
+        <source>Offset</source>
+        <translation>偏移量</translation>
     </message>
     <message>
         <location filename="../../GUI/Widgets/Structures/Form/MemberEditorDialog.ui" line="0" />
@@ -614,12 +616,6 @@ Patterns at former positions have higher priority if regex is off</source>
         <location filename="../../GUI/Widgets/Structures/Form/StructureEditorDialog.ui" line="0" />
         <source>Edit structure</source>
         <translation>编辑结构体</translation>
-    </message>
-    <message>
-        <location filename="../../GUI/Widgets/Structures/Form/StructureViewDialog.ui" line="0" />
-        <location filename="../../GUI/Widgets/Structures/Form/StructureEditorDialog.ui" line="0" />
-        <source>Offset</source>
-        <translation>偏移量</translation>
     </message>
     <message>
         <location filename="../../GUI/Widgets/Structures/Form/StructureEditorDialog.ui" line="0" />

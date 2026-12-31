@@ -231,7 +231,7 @@
            </widget>
           </item>
           <item>
-           <widget class="QSpinBox" name="spinBox_Depth">
+           <widget class="SpinBox" name="spinBox_Depth">
             <property name="minimum">
              <number>1</number>
             </property>
@@ -394,7 +394,7 @@
            </widget>
           </item>
           <item>
-           <widget class="QSpinBox" name="spinBox_MaxResults">
+           <widget class="SpinBox" name="spinBox_MaxResults">
             <property name="suffix">
              <string/>
             </property>
@@ -497,6 +497,13 @@
    </item>
   </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>SpinBox</class>
+   <extends>QSpinBox</extends>
+   <header location="global">GUI.Utils.utilwidgets</header>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections>
   <connection>

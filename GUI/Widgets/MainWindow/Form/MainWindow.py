@@ -198,7 +198,7 @@ class Ui_MainWindow(object):
         self.checkBox_Speedhack = QtWidgets.QCheckBox(parent=self.widget_VerticalSpacer)
         self.checkBox_Speedhack.setObjectName("checkBox_Speedhack")
         self.verticalLayout_3.addWidget(self.checkBox_Speedhack)
-        self.doubleSpinBox_Speedhack = QtWidgets.QDoubleSpinBox(parent=self.widget_VerticalSpacer)
+        self.doubleSpinBox_Speedhack = DoubleSpinBox(parent=self.widget_VerticalSpacer)
         self.doubleSpinBox_Speedhack.setEnabled(False)
         self.doubleSpinBox_Speedhack.setDecimals(1)
         self.doubleSpinBox_Speedhack.setMinimum(0.2)
@@ -349,3 +349,4 @@ class Ui_MainWindow(object):
         self.pushButton_CheckForUpdates.setToolTip(_translate("MainWindow", "Check for updates"))
         self.pushButton_Settings.setToolTip(_translate("MainWindow", "Configure options"))
 from GUI.TreeWidgets.AddressTree import AddressTree
+from GUI.Utils.utilwidgets import DoubleSpinBox

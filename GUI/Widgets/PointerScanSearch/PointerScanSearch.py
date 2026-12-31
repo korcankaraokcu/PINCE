@@ -80,7 +80,11 @@ class PointerScanSearchDialog(QDialog, Ui_Dialog):
     def scan_button_clicked(self) -> None:
         if debugcore.currentpid == -1 or self.scan_button == None or self.memscan_thread is not None:
             return
-        addr_val = utils.safe_str_to_int(self.lineEdit_Address.text(), 16)
+        try:
+            addr_val = int(self.lineEdit_Address.text(), 0)
+        except ValueError:
+            QMessageBox.information(self, tr.ERROR, tr.PARSE_ERROR)
+            return
         ptrmap_file_path = self.lineEdit_Path.text()
         scan_level = ScanLevel.HEAP_STACK_EXE_BSS
         if self.checkBox_CheckAdvOptions.isChecked():

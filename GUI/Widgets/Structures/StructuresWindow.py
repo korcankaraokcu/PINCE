@@ -7,7 +7,6 @@ from GUI.Widgets.Structures.Form.StructuresWindow import Ui_Form
 from GUI.Widgets.Structures.StructureEditorDialog import StructureEditorDialog
 from GUI.Widgets.Structures.StructureViewDialog import StructureViewDialog
 from GUI.Widgets.Structures.materialize import structure_to_group_record
-from libpince import debugcore
 from tr.tr import TranslationConstants as tr
 
 
@@ -90,5 +89,4 @@ class StructuresWindow(QWidget, Ui_Form):
         struct = StructureManager.get(name)
         if struct is None:
             return
-        base_expr = debugcore.convert_to_hex(address.strip())
-        self.add_to_table_requested.emit([structure_to_group_record(struct, base_expr)])
+        self.add_to_table_requested.emit([structure_to_group_record(struct, address.strip())])

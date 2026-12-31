@@ -27,7 +27,7 @@
    <item row="1" column="0">
     <widget class="QLabel" name="label_Offset">
      <property name="text">
-      <string>Offset (hex)</string>
+      <string>Offset</string>
      </property>
     </widget>
    </item>

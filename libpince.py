@@ -81,11 +81,6 @@ regexes.breakpoint_number = re.compile(r"(?:number|bkptno)=\"(\d+)\"")
 regexes.convenience_variable = re.compile(r'"(\$\d+)\s+=\s+(.*)"')  # "$26 = 3"
 regexes.entry_point = re.compile(r"Entry\s+point:\s+" + regexes.hex_number_grouped.pattern)
 
-# This will only match hex patterns without 0x and ignore the ones below:
-# Hex patterns with 0x such as 0x5123
-# Map symbols of PINCE, such as kmines[2]
-# Dotted map symbols without explicit indices, such as d3d11.dll
-regexes.expression_with_hex = re.compile(r"\b0x[0-9a-fA-F]+|[\w.]*\[\d+\]|\b(?<!\.)([0-9a-fA-F]+)\b(?!\.)")
 # 0x00007fd81d4c7400 <__printf+0>:\t48 81 ec d8 00 00 00\tsub    rsp,0xd8\n
 regexes.disassemble_output = re.compile(
     r"""
@@ -1130,7 +1125,6 @@ def get_region_dict(pid_or_memory_regions: int | list[tuple[str, ...]]) -> dict[
         if not path:
             continue
         _, tail = os.path.split(path)
-        start_addr = "0x" + start_addr
         # Always append, never assign: a versioned soname's unversioned alias (e.g. libEGL.so.1 -> libEGL.so)
         # must not clobber the list of a different file that has the same basename
         region_dict.setdefault(tail, []).append(start_addr)
@@ -2367,10 +2361,10 @@ def _regions_of(function: Callable, *args: Any) -> list[tuple[str, ...]]:
         _check(function(*args, byref(regions.handle)))
         return [
             (
-                f"{region.start:08x}",
-                f"{region.end:08x}",
+                f"0x{region.start:08x}",
+                f"0x{region.end:08x}",
                 _permissions_of(region.perms),
-                f"{region.map_offset:08x}",
+                f"0x{region.map_offset:08x}",
                 f"{region.device_major:02x}:{region.device_minor:02x}",
                 str(region.inode),
                 os.fsdecode(regions.data(index)),
@@ -2552,7 +2546,6 @@ _signatures = {
     "lp_register_snapshot": (c_int, c_void_p, c_uint32, POINTER(c_void_p)),
     "lp_examine_expressions": (c_int, c_void_p, POINTER(c_char_p), c_size_t, POINTER(c_void_p)),
     "lp_evaluate": (c_int, c_void_p, c_char_p, c_int, POINTER(c_void_p)),
-    "lp_expression_to_hex": (c_int, c_void_p, c_char_p, c_char_p, c_size_t, POINTER(c_size_t)),
     "lp_search_symbols": (c_int, c_void_p, c_char_p, c_bool, POINTER(c_void_p)),
     "lp_address_info": (c_int, c_void_p, c_char_p, POINTER(c_void_p)),
     "lp_symbol_info": (c_int, c_void_p, c_char_p, POINTER(c_void_p)),
@@ -2754,8 +2747,6 @@ debugcore.allocated_memory_chunks = {}
 # Dictionary that maps an id or name to an allocated code cave (mmap-backed, executable) through allocate_cave.
 # Kept separate from allocated_memory_chunks so free_cave and free_memory can never be applied to each other's allocations.
 debugcore.allocated_cave_chunks = {}
-
-_dissect_regions: dict[tuple[int, int], str] = {}
 
 """
 When PINCE was first launched, it used gdb 7.7.1, which is a very outdated version of gdb
@@ -3420,22 +3411,6 @@ def disassemble(expression: str, offset_or_address: str) -> list[tuple[str, str,
     with _List() as instructions:
         _check(_lib.lp_disassemble(_session, _encode(expression), _encode(offset_or_address), byref(instructions.handle)))
         return instructions.texts(_Instruction.ADDRESS_TEXT, _Instruction.BYTES, _Instruction.TEXT)
-
-
-def convert_to_hex(expression: str) -> str:
-    """Converts numeric values in the expression into their hex equivalents
-    Respects edge cases like indexed maps and keeps indices as decimals
-
-    Args:
-        expression (str): Any gdb expression
-
-    Returns:
-        str: Converted str
-    """
-    encoded = _encode(expression)
-    converted = ctypes.create_string_buffer(len(encoded) * 3 + 1)
-    _check(_lib.lp_expression_to_hex(_session, encoded, converted, len(converted), None))
-    return _decode(converted.value)
 
 
 def examine_expression(expression: str) -> typedefs.tuple_examine_expression:
@@ -4338,11 +4313,10 @@ def dissect_code(region_list: list, discard_invalid_strings: bool = True) -> Non
         discard_invalid_strings (bool): Entries that can't be decoded as utf-8 won't be included in referenced strings
     """
     try:
-        regions = [(int(start, 16), int(end, 16)) for start, end in region_list]
+        regions = [(int(start, 0), int(end, 0)) for start, end in region_list]
     except (TypeError, ValueError):
         logger.exception("An exception occurred while trying to dissect code")
         return
-    _dissect_regions.update(zip(regions, (f"{start}-{end}" for start, end in region_list)))
     bounds = (c_uint64 * (len(regions) * 2))(*(bound for region in regions for bound in region))
     status = _lib.lp_dissect_code(_session, bounds, len(regions), discard_invalid_strings)
     failures = _Status.INVALID_ARGUMENT, _Status.IO_FAILED, _Status.PARSE_FAILED, _Status.NOT_ATTACHED, _Status.READ_FAILED
@@ -4369,9 +4343,9 @@ def get_dissect_code_status() -> tuple:
     if status.region_index == 0:
         return "", "", "", 0, 0, 0
     return (
-        _dissect_regions[status.region_start, status.region_end],
+        f"{status.region_start:#x}-{status.region_end:#x}",
         f"{status.region_index} / {status.region_count}",
-        f"{status.current_address:x}-{status.region_end:x}",
+        f"{status.current_address:#x}-{status.region_end:#x}",
         status.string_count,
         status.jump_count,
         status.call_count,

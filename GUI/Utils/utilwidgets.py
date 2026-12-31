@@ -1,5 +1,6 @@
-from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QLineEdit, QLabel, QWidget, QComboBox
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QLineEdit, QLabel, QWidget, QComboBox, QSpinBox, QDoubleSpinBox
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QValidator
 from GUI.Utils import guiutils
 
 # This module includes utility widgets that doesn't have ui files
@@ -90,3 +91,28 @@ class ComboBoxDialog(QDialog):
 
     def get_values(self) -> str:
         return self.combobox.currentText()
+
+
+class HexInputMixin:
+    """Lets the user also type hexadecimal numbers that start with 0x into a decimal spin box"""
+
+    def to_decimal(self, text: str) -> str:
+        try:
+            return str(int(text, 16)) if text.startswith("0x") else text
+        except ValueError:
+            return "" if text == "0x" else text
+
+    def validate(self, text: str, pos: int) -> tuple[QValidator.State, str, int]:
+        result = super().validate(self.to_decimal(text), pos)
+        return (result[0], text, pos) if text.startswith("0x") else result
+
+    def valueFromText(self, text: str) -> int | float:
+        return super().valueFromText(self.to_decimal(text))
+
+
+class SpinBox(HexInputMixin, QSpinBox):
+    pass
+
+
+class DoubleSpinBox(HexInputMixin, QDoubleSpinBox):
+    pass

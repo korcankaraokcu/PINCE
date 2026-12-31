@@ -172,7 +172,7 @@ class MonoInvokeDialog(QDialog, Ui_Dialog):
         except monocore.MonoError:
             layout = None
         if not layout:
-            return raw.hex()
+            return raw.hex(" ")
         return ", ".join(f"{fld['name']}={monocore.unpack_value(fld['tag'], raw[fld['offset'] : fld['offset'] + fld['width']])}" for fld in layout)
 
     def parse_value(self, tag: str, text: str) -> Any:
@@ -181,5 +181,5 @@ class MonoInvokeDialog(QDialog, Ui_Dialog):
         if tag == "bool":
             return text.lower() in ("1", "true", "yes")
         if tag in ("r4", "r8"):
-            return float(text)
+            return float(int(text, 0) if "0x" in text else text)
         return int(text, 0)

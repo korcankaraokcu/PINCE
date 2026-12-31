@@ -85,7 +85,7 @@ class Ui_Dialog(object):
         _translate = QtCore.QCoreApplication.translate
         Dialog.setWindowTitle(_translate("Dialog", "Member"))
         self.label_Name.setText(_translate("Dialog", "Name"))
-        self.label_Offset.setText(_translate("Dialog", "Offset (hex)"))
+        self.label_Offset.setText(_translate("Dialog", "Offset"))
         self.label_Kind.setText(_translate("Dialog", "Kind"))
         self.label_Type.setText(_translate("Dialog", "Value type"))
         self.label_Length.setText(_translate("Dialog", "Length"))

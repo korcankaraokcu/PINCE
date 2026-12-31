@@ -513,9 +513,10 @@ class GetTrackBreakpointInfo(gdb.Command):
         for register_expression in register_expressions:
             if not register_expression:
                 continue
+            register_expression, _, based = register_expression.partition("=>")  # game.exe+0x10=>0x140000000+0x10
             expression_info_dict = register_expression_dict.setdefault(register_expression, {})
             try:
-                address = examine_expression(register_expression).address
+                address = examine_expression(register_expression).address or (based and examine_expression(based).address)
             except Exception:
                 address = None
             if address:

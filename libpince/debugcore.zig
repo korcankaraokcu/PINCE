@@ -1556,33 +1556,6 @@ export fn lp_set_convenience_variable(handle: ?*c.lp_session, name: ?[*:0]const 
     return session.backend.vtable.assign(session.backend.context, std.mem.span(name orelse return c.LP_INVALID_ARGUMENT), std.mem.span(value orelse return c.LP_INVALID_ARGUMENT));
 }
 
-export fn lp_expression_to_hex(handle: ?*c.lp_session, expression: ?[*:0]const u8, buf: ?[*]u8, buf_cap: usize, out_len: ?*usize) c_int {
-    const session: *Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
-    const text = std.mem.span(expression orelse return c.LP_INVALID_ARGUMENT);
-    const regex = patterns.builtin(.expression_with_hex) orelse return c.LP_INTERNAL_ERROR;
-    var converted: std.ArrayList(u8) = .empty;
-    defer converted.deinit(gpa);
-    var builder: lists.Builder(Expression) = .init(3);
-    defer builder.deinit();
-    var match: patterns.Match = .{};
-    defer match.deinit();
-    var offset: usize = 0;
-    while (regex.searchFrom(&match, text, offset)) {
-        const whole = match.group(0).?;
-        const begin = @intFromPtr(whole.ptr) - @intFromPtr(text.ptr);
-        converted.appendSlice(gpa, text[offset..begin]) catch return c.LP_OUT_OF_MEMORY;
-        const plain = if (match.group(1)) |digits| plain: {
-            const status = session.examine(&.{digits}, &builder);
-            if (status != c.LP_OK) return status;
-            break :plain builder.texts.items[2].len == 0;
-        } else false;
-        converted.print(gpa, "{s}{s}", .{ if (plain) "0x" else "", if (plain) match.group(1).? else whole }) catch return c.LP_OUT_OF_MEMORY;
-        offset = begin + whole.len;
-    }
-    converted.appendSlice(gpa, text[offset..]) catch return c.LP_OUT_OF_MEMORY;
-    return abi.copyOut(converted.items, buf, buf_cap, out_len);
-}
-
 export fn lp_search_symbols(handle: ?*c.lp_session, pattern: ?[*:0]const u8, case_sensitive: bool, out_list: ?*?*c.lp_list) c_int {
     const session: *Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
     const text = std.mem.span(pattern orelse return c.LP_INVALID_ARGUMENT);
@@ -2832,6 +2805,15 @@ fn mentioned(name: []const u8, text: []const u8) bool {
     return std.mem.find(u8, text, name) != null and std.unicode.wtf8ValidateSlice(name);
 }
 
+// A module can also be named like a number, "10" always means the number then.
+inline fn isNumber(name: []const u8) bool {
+    return std.mem.findScalar(u8, name, '_') == null and !std.meta.isError(std.fmt.parseInt(u64, name, 0));
+}
+
+inline fn inName(char: u8) bool {
+    return std.ascii.isAlphanumeric(char) or char == '_' or char == '.' or char >= 0x80;
+}
+
 fn hexValue(text: []const u8) u64 {
     const negative = std.mem.startsWith(u8, text, "-");
     const digits = text[@intFromBool(negative)..];
@@ -3089,6 +3071,55 @@ const Gdb = struct {
         gpa.free(self.ask(status, 0, null, format, args));
     }
 
+    // GDB doesn't know module names, if it refuses an expression with one it gets the load base instead.
+    fn askWith(self: *Gdb, status: *c_int, comptime format: []const u8, args: anytype, expression: []const u8) []const u8 {
+        const reply = self.ask(status, 0, null, format, args ++ .{expression});
+        if (!failed(reply)) return reply;
+        const based = self.withBases(expression) orelse return reply;
+        defer gpa.free(based);
+        gpa.free(reply);
+        return self.ask(status, 0, null, format, args ++ .{based});
+    }
+
+    // Returns null if there's no module name to replace. Text in quotes and names GDB knows itself keep their meaning.
+    fn withBases(self: *Gdb, expression: []const u8) ?[]const u8 {
+        if (std.mem.findScalar(u8, expression, '"') != null) return null;
+        const pid = std.math.cast(u32, self.owner().inferior_pid.load(.acquire)) orelse return null;
+        var modules: ?*c.lp_list = null;
+        if (utils.lp_modules(pid, &modules) != c.LP_OK) return null;
+        defer lists.lp_list_close(modules);
+        var based: std.ArrayList(u8) = .empty;
+        defer based.deinit(gpa);
+        var status: c_int = c.LP_OK;
+        var found = false;
+        var longest: usize = 0;
+        var at: usize = 0;
+        while (at < expression.len) : (at += @max(longest, 1)) {
+            const rest = expression[at..];
+            var name: [*:0]const u8 = undefined;
+            var length: usize = 0;
+            var base: i65 = 0;
+            var index: usize = 0;
+            longest = 0;
+            if (at == 0 or !inName(expression[at - 1])) while (lists.lp_list_text(modules, index, c.LP_MODULE_NAME, &name, &length) == c.LP_OK) : (index += 1) {
+                if (length <= longest or !std.mem.startsWith(u8, rest, name[0..length]) or isNumber(name[0..length])) continue;
+                if (length < rest.len and (inName(rest[length]) or rest[length] == '(')) continue;
+                longest = length;
+                base = (lists.recordAt(i65, modules, index) catch unreachable).*;
+            };
+            if (longest == 0) {
+                based.append(gpa, rest[0]) catch return null;
+                continue;
+            }
+            const known = self.ask(&status, 0, null, "whatis {s}", .{rest[0..longest]});
+            defer gpa.free(known);
+            if (!failed(known)) return null;
+            based.print(gpa, "0x{x}", .{@as(u64, @truncate(@as(u65, @bitCast(base))))}) catch return null;
+            found = true;
+        }
+        return if (found) based.toOwnedSlice(gpa) catch null else null;
+    }
+
     fn ask(self: *Gdb, status: *c_int, flags: u32, payload: ?[]const u8, comptime format: []const u8, args: anytype) []const u8 {
         if (status.* != c.LP_OK) return "";
         const text = gpa.print(format, args) catch {
@@ -3289,7 +3320,7 @@ const Gdb = struct {
         var length: usize = 0;
         var index: usize = 0;
         while (lists.lp_list_text(modules, index, c.LP_MODULE_NAME, &text, &length) == c.LP_OK) : (index += 1) {
-            if (!mentioned(text[0..length], asked)) continue;
+            if (!mentioned(text[0..length], asked) or isNumber(text[0..length])) continue;
             const base = (lists.recordAt(i65, modules, index) catch unreachable).*;
             const spelled = arena.print("{s}0x{x}", .{ if (base < 0) "-" else "", @abs(base) }) catch return c.LP_OUT_OF_MEMORY;
             bases.put(arena, text[0..length], spelled) catch return c.LP_OUT_OF_MEMORY;
@@ -3346,6 +3377,10 @@ const Gdb = struct {
         var decoder: msgpack.Decoder = .{ .data = reply };
         if ((decoder.arrayLen() catch 0) != 2) return c.LP_OK;
         if (decoder.nil()) {
+            if (self.withBases(expression)) |based| {
+                defer gpa.free(based);
+                return evaluate(context, based, cast, result);
+            }
             result.* = gpa.dupe(u8, decoder.str() catch "") catch return c.LP_OUT_OF_MEMORY;
             return c.LP_INVALID_EXPRESSION;
         }
@@ -3382,7 +3417,7 @@ const Gdb = struct {
     fn assign(context: *anyopaque, name: []const u8, value: []const u8) c_int {
         const self: *Gdb = @ptrCast(@alignCast(context));
         var status: c_int = c.LP_OK;
-        self.run(&status, "set ${s}={s}", .{ name, value });
+        gpa.free(self.askWith(&status, "set ${s}={s}", .{name}, value));
         // GDB can select the caller's frame if rsp or rip changes, the next edit would be written to the stack then.
         if (self.owner().inferior_status.load(.acquire) == c.LP_INFERIOR_STOPPED) self.run(&status, "select-frame 0", .{});
         return status;
@@ -3467,12 +3502,12 @@ const Gdb = struct {
     fn call(context: *anyopaque, expression: []const u8, variable: *u32, result: *[]const u8) c_int {
         const self: *Gdb = @ptrCast(@alignCast(context));
         var status: c_int = c.LP_OK;
-        var reply = self.ask(&status, 0, null, "print ({s})", .{expression});
+        var reply = self.askWith(&status, "print ({s})", .{}, expression);
         defer gpa.free(reply);
         // GDB doesn't call a function without debug info unless its return type is given.
         if (std.mem.find(u8, reply, "has unknown return type") != null) {
             gpa.free(reply);
-            reply = self.ask(&status, 0, null, "print (long){s}", .{expression});
+            reply = self.askWith(&status, "print (long){s}", .{}, expression);
         }
         if (status != c.LP_OK) return status;
         var match: patterns.Match = .{};
@@ -3595,7 +3630,9 @@ const Gdb = struct {
     fn disassemble(context: *anyopaque, from: []const u8, to: []const u8, builder: *lists.Builder(Instruction)) c_int {
         const self: *Gdb = @ptrCast(@alignCast(context));
         var status: c_int = c.LP_OK;
-        const reply = self.ask(&status, 0, null, "disas /r {s},{s}", .{ from, to });
+        const range = gpa.print("{s},{s}", .{ from, to }) catch return c.LP_OUT_OF_MEMORY;
+        defer gpa.free(range);
+        const reply = self.askWith(&status, "disas /r {s}", .{}, range);
         defer gpa.free(reply);
         if (status != c.LP_OK) return status;
         const rows = patterns.builtin(.disassemble_output) orelse return c.LP_INTERNAL_ERROR;
@@ -3761,7 +3798,7 @@ const Gdb = struct {
         const self: *Gdb = @ptrCast(@alignCast(context));
         var status: c_int = c.LP_OK;
         const reply = switch (modify_what) {
-            c.LP_BREAKPOINT_SET_CONDITION => self.ask(&status, 0, null, "condition {d} {s}", .{ number, condition }),
+            c.LP_BREAKPOINT_SET_CONDITION => self.askWith(&status, "condition {d} {s}", .{number}, condition),
             c.LP_BREAKPOINT_ENABLE_COUNT => self.ask(&status, 0, null, "enable count {d} {d}", .{ count, number }),
             else => self.ask(&status, 0, null, "{s} {d}", .{ switch (modify_what) {
                 c.LP_BREAKPOINT_ENABLE => "enable",
@@ -3794,10 +3831,17 @@ const Gdb = struct {
 
     fn trackBreakpoint(context: *anyopaque, number: u32, expressions: []const u8) c_int {
         const self: *Gdb = @ptrCast(@alignCast(context));
-        const compact = std.mem.replaceOwned(u8, gpa, expressions, " ", "") catch return c.LP_OUT_OF_MEMORY;
-        defer gpa.free(compact);
+        var spelled: std.ArrayList(u8) = .empty;
+        defer spelled.deinit(gpa);
+        var each = std.mem.splitScalar(u8, expressions, ',');
+        while (each.next()) |part| {
+            const expression = std.mem.trim(u8, part, " ");
+            const based = self.withBases(expression) orelse "";
+            defer gpa.free(based);
+            spelled.print(gpa, "{s}{s}{s},", .{ expression, if (based.len == 0) "" else "=>", based }) catch return c.LP_OUT_OF_MEMORY;
+        }
         var status: c_int = c.LP_OK;
-        self.run(&status, "commands {d}\npince-get-track-breakpoint-info {s},{d}\nc&\nend", .{ number, compact, number });
+        self.run(&status, "commands {d}\npince-get-track-breakpoint-info {s}{d}\nc&\nend", .{ number, spelled.items, number });
         return status;
     }
 

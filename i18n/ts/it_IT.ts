@@ -584,8 +584,10 @@ Patterns at former positions have higher priority if regex is off</source>
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../GUI/Widgets/Structures/Form/StructureViewDialog.ui" line="0" />
+        <location filename="../../GUI/Widgets/Structures/Form/StructureEditorDialog.ui" line="0" />
         <location filename="../../GUI/Widgets/Structures/Form/MemberEditorDialog.ui" line="0" />
-        <source>Offset (hex)</source>
+        <source>Offset</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -611,12 +613,6 @@ Patterns at former positions have higher priority if regex is off</source>
     <message>
         <location filename="../../GUI/Widgets/Structures/Form/StructureEditorDialog.ui" line="0" />
         <source>Edit structure</source>
-        <translation type="unfinished" />
-    </message>
-    <message>
-        <location filename="../../GUI/Widgets/Structures/Form/StructureViewDialog.ui" line="0" />
-        <location filename="../../GUI/Widgets/Structures/Form/StructureEditorDialog.ui" line="0" />
-        <source>Offset</source>
         <translation type="unfinished" />
     </message>
     <message>

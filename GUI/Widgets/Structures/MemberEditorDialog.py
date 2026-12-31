@@ -106,7 +106,7 @@ class MemberEditorDialog(QDialog, Ui_Dialog):
 
     def accept(self) -> None:
         try:
-            int(self.lineEdit_Offset.text(), 16)
+            int(self.lineEdit_Offset.text(), 0)
         except ValueError:
             QMessageBox.warning(self, tr.ERROR, tr.PARSE_ERROR)
             return
@@ -126,7 +126,7 @@ class MemberEditorDialog(QDialog, Ui_Dialog):
 
     def get_member(self) -> typedefs.StructureMember:
         name = self.lineEdit_Name.text().strip()
-        offset = utils.safe_str_to_int(self.lineEdit_Offset.text(), 16)
+        offset = utils.safe_str_to_int(self.lineEdit_Offset.text(), 0)
         kind = self.comboBox_Kind.currentData()
         if kind == KIND_VALUE:
             value_type = self.comboBox_Type.currentData()

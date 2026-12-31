@@ -112,7 +112,7 @@ class ManualAddressDialog(QDialog, Ui_Dialog):
                     continue
                 previousDerefText = self.caps_hex_or_error_indicator(pointer_chain_result.pointer_chain[index])
                 currentDerefText = self.caps_hex_or_error_indicator(pointer_chain_result.pointer_chain[index + 1])
-                offsetText = utils.upper_hex(offsetFrame.offsetText.text())
+                offsetText = utils.upper_hex(hex(int(offsetFrame.offsetText.text(), 0)))
                 operationalSign = "" if offsetText.startswith("-") else "+"
                 calculation = f"{previousDerefText} {operationalSign} {offsetText}"
                 if index + 1 != len(pointer_chain_result.pointer_chain) - 1:
@@ -137,9 +137,12 @@ class ManualAddressDialog(QDialog, Ui_Dialog):
 
     def update_value(self) -> None:
         if self.checkBox_IsPointer.isChecked():
-            hex_converted_expr = debugcore.convert_to_hex(self._apply_relative_base(self.lineEdit_PtrStartAddress.text()))
-            pointer_chain_req = typedefs.PointerChainRequest(hex_converted_expr, self.get_offsets_int_list())
-            pointer_chain_result = debugcore.read_pointer_chain(pointer_chain_req)
+            base_expression = self._apply_relative_base(self.lineEdit_PtrStartAddress.text())
+            try:
+                pointer_chain_req = typedefs.PointerChainRequest(base_expression, self.get_offsets_int_list())
+                pointer_chain_result = debugcore.read_pointer_chain(pointer_chain_req)
+            except ValueError:
+                pointer_chain_result = None
             address = None
             if pointer_chain_result is not None and pointer_chain_result.get_final_address() not in {0, None}:
                 address_text = pointer_chain_result.get_final_address_as_hex()
@@ -149,8 +152,8 @@ class ManualAddressDialog(QDialog, Ui_Dialog):
             self.lineEdit_Address.setText(address_text)
             self.update_deref_labels(pointer_chain_result)
         else:
-            hex_converted_expr = debugcore.convert_to_hex(self._apply_relative_base(self.lineEdit_Address.text()))
-            address = debugcore.examine_expression(hex_converted_expr).address
+            address = debugcore.examine_expression(self._apply_relative_base(self.lineEdit_Address.text())).address
+        self.label_2.setText("=" if self.checkBox_IsPointer.isChecked() or not address else f"→ {utils.upper_hex(address)} =")
         try:
             value = debugcore.read_memory(address, self._get_value_type())
         except ValueError:
@@ -228,27 +231,23 @@ class ManualAddressDialog(QDialog, Ui_Dialog):
             if isinstance(self.comboBox_ValueType.currentData(), typedefs.BitFieldValueType) and length > 64:
                 QMessageBox.information(self, tr.ERROR, tr.LENGTH_NOT_VALID)
                 return
+        try:
+            self.get_values()
+        except ValueError:
+            QMessageBox.information(self, tr.ERROR, tr.PARSE_ERROR)
+            return
         super().accept()
 
     def get_values(self) -> tuple[str, str | typedefs.PointerChainRequest, typedefs.ValueType]:
         description = self.lineEdit_Description.text()
         if self.checkBox_IsPointer.isChecked():
-            base_expression = debugcore.convert_to_hex(self.lineEdit_PtrStartAddress.text())
-            address = typedefs.PointerChainRequest(base_expression, self.get_offsets_int_list())
+            address = typedefs.PointerChainRequest(self.lineEdit_PtrStartAddress.text(), self.get_offsets_int_list())
         else:
-            address = debugcore.convert_to_hex(self.lineEdit_Address.text())
+            address = self.lineEdit_Address.text()
         return description, address, self._get_value_type()
 
     def get_offsets_int_list(self) -> list[int]:
-        offsetsIntList = []
-        for frame in self.offsetsList:
-            offsetText = frame.layout().itemAt(1).widget().text()
-            try:
-                offsetValue = int(offsetText, 16)
-            except ValueError:
-                offsetValue = 0
-            offsetsIntList.append(offsetValue)
-        return offsetsIntList
+        return [int(frame.offsetText.text(), 0) for frame in self.offsetsList]
 
     def create_offsets_list(self, pointer_chain_req: typedefs.PointerChainRequest) -> None:
         if not isinstance(pointer_chain_req, typedefs.PointerChainRequest):
