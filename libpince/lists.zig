@@ -42,13 +42,13 @@ pub fn Builder(comptime Record: type) type {
             };
         }
 
-        pub fn deinit(self: *Self) void {
+        pub inline fn deinit(self: *Self) void {
             self.arena.deinit();
         }
 
         /// Use this if a record needs to hold more than its texts.
         /// Everything allocated from here gets freed with the list.
-        pub fn allocator(self: *Self) std.mem.Allocator {
+        pub inline fn allocator(self: *Self) std.mem.Allocator {
             return self.arena.allocator();
         }
 
@@ -105,7 +105,7 @@ const List = struct {
     texts: []const [:0]const u8,
     arena: std.heap.ArenaAllocator,
 
-    fn from(handle: ?*const c.lp_list) ?*const List {
+    inline fn from(handle: ?*const c.lp_list) ?*const List {
         return @ptrCast(@alignCast(handle orelse return null));
     }
 };

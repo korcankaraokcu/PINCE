@@ -44,7 +44,7 @@ pub inline fn opt(comptime T: type, mod: anytype, name: [*:0]const u8) ?T {
 
 // MONO_TYPE_* / Il2CppTypeEnum -> our wire type tag (the two runtimes share these numeric values).
 // "unsupported" = a type we can't marshal yet.
-pub inline fn typeTag(t: c_int) []const u8 {
+pub fn typeTag(t: c_int) []const u8 {
     return switch (t) {
         0x01 => "void",
         0x02 => "bool",
@@ -67,14 +67,14 @@ pub inline fn typeTag(t: c_int) []const u8 {
     };
 }
 
-pub inline fn typeWidth(tag: []const u8) usize {
+pub fn typeWidth(tag: []const u8) usize {
     if (eql(tag, "i1") or eql(tag, "u1") or eql(tag, "bool")) return 1;
     if (eql(tag, "i2") or eql(tag, "u2") or eql(tag, "char")) return 2;
     if (eql(tag, "i4") or eql(tag, "u4") or eql(tag, "r4")) return 4;
     return 8;
 }
 
-pub inline fn emitBits(e: *Encoder, tag: []const u8, bits: u64) !void {
+pub fn emitBits(e: *Encoder, tag: []const u8, bits: u64) !void {
     try e.mapHeader(2);
     try e.str("tag");
     try e.str(tag);

@@ -38,11 +38,11 @@ pub const Regex = struct {
         return .{ .code = pcre.pcre2_compile_8(pattern.ptr, pattern.len, bits, &code, &offset, null) orelse return null };
     }
 
-    pub fn deinit(self: Regex) void {
+    pub inline fn deinit(self: Regex) void {
         pcre.pcre2_code_free_8(self.code);
     }
 
-    pub fn search(self: Regex, m: *Match, subject: []const u8) bool {
+    pub inline fn search(self: Regex, m: *Match, subject: []const u8) bool {
         return self.searchFrom(m, subject, 0);
     }
 

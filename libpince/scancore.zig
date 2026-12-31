@@ -51,11 +51,11 @@ pub const Scanner = struct {
         return c.LP_OK;
     }
 
-    pub fn deinit(self: *Scanner) void {
+    pub inline fn deinit(self: *Scanner) void {
         self.inner.deinit();
     }
 
-    fn from(handle: anytype) ?*Scanner {
+    inline fn from(handle: anytype) ?*Scanner {
         return @ptrCast(@alignCast(@constCast(handle orelse return null)));
     }
 

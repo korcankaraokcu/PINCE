@@ -159,7 +159,7 @@ pub const Session = struct {
         return c.LP_OK;
     }
 
-    fn act(self: *Session, action: Action) c_int {
+    inline fn act(self: *Session, action: Action) c_int {
         return self.backend.vtable.act(self.backend.context, action);
     }
 
@@ -275,7 +275,7 @@ pub const Session = struct {
         if (status == c.LP_OK) self.interrupt_ignored.store(ignored, .release);
     }
 
-    fn proceed(self: *Session, running: bool) void {
+    inline fn proceed(self: *Session, running: bool) void {
         if (running) _ = lp_continue(@ptrCast(self));
     }
 
@@ -480,7 +480,7 @@ pub const Session = struct {
         return c.LP_OK;
     }
 
-    fn dissectStore(self: *Session, pid: i64) *DissectStore {
+    inline fn dissectStore(self: *Session, pid: i64) *DissectStore {
         return &self.dissect_stores[@intFromBool(pid != -1)];
     }
 
@@ -1091,7 +1091,7 @@ export fn lp_is_address_static(handle: ?*c.lp_session, address: u64) bool {
     return false;
 }
 
-fn reachable(address: u64, len: usize) bool {
+inline fn reachable(address: u64, len: usize) bool {
     return address <= std.math.maxInt(i64) and len <= std.math.maxInt(i64) - address;
 }
 
@@ -2587,7 +2587,7 @@ fn watchpointRanges(address: i128, length: i128, max_length: i128, first: ?*[4][
     return count;
 }
 
-fn hexText(buffer: *[48]u8, value: i128) []const u8 {
+inline fn hexText(buffer: *[48]u8, value: i128) []const u8 {
     return std.mem.print(buffer, "{s}0x{x}", .{ if (value < 0) "-" else "", @abs(value) }) catch "";
 }
 
@@ -2797,11 +2797,11 @@ fn collapse(allocator: std.mem.Allocator, text: []const u8) error{ OutOfMemory, 
     return joined.items;
 }
 
-fn optional(decoder: *msgpack.Decoder) !?[]const u8 {
+inline fn optional(decoder: *msgpack.Decoder) !?[]const u8 {
     return if (decoder.nil()) null else try decoder.str();
 }
 
-fn mentioned(name: []const u8, text: []const u8) bool {
+inline fn mentioned(name: []const u8, text: []const u8) bool {
     return std.mem.find(u8, text, name) != null and std.unicode.wtf8ValidateSlice(name);
 }
 
@@ -2914,7 +2914,7 @@ const Gdb = struct {
 
     const read_size = 2000;
 
-    fn owner(self: *Gdb) *Session {
+    inline fn owner(self: *Gdb) *Session {
         return @alignCast(@fieldParentPtr("gdb", self));
     }
 
@@ -3067,7 +3067,7 @@ const Gdb = struct {
         return status;
     }
 
-    fn run(self: *Gdb, status: *c_int, comptime format: []const u8, args: anytype) void {
+    inline fn run(self: *Gdb, status: *c_int, comptime format: []const u8, args: anytype) void {
         gpa.free(self.ask(status, 0, null, format, args));
     }
 

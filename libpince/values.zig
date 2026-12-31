@@ -173,7 +173,7 @@ const serialized = [_]ValueType{
     .{ .kind = .bit_field, .bits = 1 },
 };
 
-fn bitMask(bits: u8) u128 {
+inline fn bitMask(bits: u8) u128 {
     return (@as(u128, 1) << @intCast(bits)) - 1;
 }
 

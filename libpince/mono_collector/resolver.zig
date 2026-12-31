@@ -27,7 +27,7 @@ pub const Module = if (common.is_windows) WINEModule else NativeModule;
 /// - core: a symbol that must exist (proves it is the expected runtime).
 /// - substr: identifies the mapped module file in /proc/self/maps.
 /// Returns null when the module isn't present or isn't the expected runtime.
-pub fn open(
+pub inline fn open(
     allocator: std.mem.Allocator,
     core: [*:0]const u8,
     substr: []const u8,
@@ -39,7 +39,7 @@ pub fn open(
 const NativeModule = struct {
     handle: ?*anyopaque,
 
-    pub fn lookup(self: NativeModule, name: [*:0]const u8) ?*anyopaque {
+    pub inline fn lookup(self: NativeModule, name: [*:0]const u8) ?*anyopaque {
         return std.c.dlsym(self.handle, name);
     }
 };

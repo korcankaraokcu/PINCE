@@ -27,7 +27,7 @@ pub const Encoder = struct {
     list: *std.ArrayList(u8),
     allocator: std.mem.Allocator,
 
-    fn byte(self: *Encoder, b: u8) !void {
+    inline fn byte(self: *Encoder, b: u8) !void {
         try self.list.append(self.allocator, b);
     }
     fn beN(self: *Encoder, comptime T: type, v: T) !void {
@@ -36,10 +36,10 @@ pub const Encoder = struct {
         try self.list.appendSlice(self.allocator, &tmp);
     }
 
-    pub fn nil(self: *Encoder) !void {
+    pub inline fn nil(self: *Encoder) !void {
         try self.byte(0xc0);
     }
-    pub fn boolean(self: *Encoder, v: bool) !void {
+    pub inline fn boolean(self: *Encoder, v: bool) !void {
         try self.byte(if (v) 0xc3 else 0xc2);
     }
     pub fn uint(self: *Encoder, v: u64) !void {
@@ -117,7 +117,7 @@ pub const Encoder = struct {
         }
         try self.list.appendSlice(self.allocator, bytes);
     }
-    pub fn raw(self: *Encoder, bytes: []const u8) !void {
+    pub inline fn raw(self: *Encoder, bytes: []const u8) !void {
         try self.list.appendSlice(self.allocator, bytes);
     }
 };
@@ -131,10 +131,10 @@ pub const Decoder = struct {
         defer self.pos += n;
         return self.data[self.pos..][0..n];
     }
-    fn take(self: *Decoder) !u8 {
+    inline fn take(self: *Decoder) !u8 {
         return self.beN(u8);
     }
-    fn beN(self: *Decoder, comptime T: type) !T {
+    inline fn beN(self: *Decoder, comptime T: type) !T {
         return std.mem.readInt(T, (try self.slice(@sizeOf(T)))[0..@sizeOf(T)], .big);
     }
     pub fn mapLen(self: *Decoder) !usize {

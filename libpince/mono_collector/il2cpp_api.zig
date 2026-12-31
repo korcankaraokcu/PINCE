@@ -270,7 +270,7 @@ fn il2cppFields(ctx: *anyopaque, klass_u: u64, e: *Encoder) !void {
     }
 }
 
-inline fn appendName(buf: []u8, off: *usize, s: []const u8) void {
+fn appendName(buf: []u8, off: *usize, s: []const u8) void {
     const n = @min(s.len, buf.len - off.*);
     @memcpy(buf[off.* .. off.* + n], s[0..n]);
     off.* += n;
@@ -346,7 +346,7 @@ inline fn classWord(klass: ?*anyopaque, off: usize) usize {
 }
 
 // Fault-safe word read via /proc/self/mem so an unmapped address errors instead of faulting.
-inline fn calibReadWord(mem: anytype, io: anytype, addr: usize) ?usize {
+fn calibReadWord(mem: anytype, io: anytype, addr: usize) ?usize {
     var out: usize = 0;
     const n = mem.readPositionalAll(io, std.mem.asBytes(&out), addr) catch return null;
     if (n != @sizeOf(usize)) return null;

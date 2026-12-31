@@ -730,7 +730,7 @@ const Original = struct {
     len: usize,
     relocatable: bool = true,
 
-    fn code(self: *const Original) []const u8 {
+    inline fn code(self: *const Original) []const u8 {
         return self.bytes[0..self.len];
     }
 };
