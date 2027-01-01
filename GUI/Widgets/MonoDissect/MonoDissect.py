@@ -259,17 +259,20 @@ class MonoDissectDialog(QDialog, Ui_Dialog):
     def search_text_changed(self, text: str) -> None:
         text = text.lower()
 
-        def filter_item(item: QTreeWidgetItem) -> bool:
+        def filter_item(item: QTreeWidgetItem, in_match: bool = False) -> bool:
+            match = in_match or text in item.text(0).lower()
             visible_child = False
             for i in range(item.childCount()):
-                if filter_item(item.child(i)):
+                child = item.child(i)
+                if filter_item(child, match and (item.parent() is not None or not child.text(0))):
                     visible_child = True
-            match = text in item.text(0).lower()
             item.setHidden(not (match or visible_child) if text else False)
             return match or visible_child
 
         for i in range(self.treeWidget_Mono.topLevelItemCount()):
             filter_item(self.treeWidget_Mono.topLevelItem(i))
+        if not text:
+            self.treeWidget_Mono.scrollToItem(self.treeWidget_Mono.currentItem())
 
     def tree_context_menu(self, position) -> None:
         item = self.treeWidget_Mono.itemAt(position)
