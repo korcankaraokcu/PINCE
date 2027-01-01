@@ -122,8 +122,8 @@ regexes.hex_number_gui = re.compile(r"^-?(?:0x)?[0-9a-fA-F]+$")  # contains opti
 regexes.max_frame_count = re.compile(r"#(\d+)\s+.*")
 regexes.frame_address = re.compile(r"frame\s+at\s+" + regexes.hex_number_grouped.pattern)  # frame at 0x7ffe1e989950
 regexes.return_address = re.compile(r"saved.*=\s+" + regexes.hex_number_grouped.pattern)  # saved rip = 0x7f633a853fe4
-regexes.trace_instructions_ret = re.compile(r":\s+ret")  # 0x7f71a4dc5ff8 <poll+72>:	ret
-regexes.trace_instructions_call = re.compile(r":\s+call")  # 0x7f71a4dc5fe4 <poll+52>:	call   0x7f71a4de1100
+regexes.trace_instructions_ret = re.compile(r":\s+(?:[\w.]+ )*ret")  # 0x7f71a4dc5ff8 <poll+72>:	ret
+regexes.trace_instructions_call = re.compile(r":\s+(?:[\w.]+ )*call")  # 0x7f71a4dc5fe4 <poll+52>:	call   0x7f71a4de1100
 regexes.dissect_code_valid_address = re.compile(r"(\s+|\[|,)" + regexes.hex_number.pattern + r"(\s+|\]|,|$)")
 regexes.alphanumerics = re.compile(r"\w+")
 regexes.file_with_extension = re.compile(r".+?\.\w+")
@@ -4201,7 +4201,7 @@ class Tracer:
                         current_root_index = current_index
                 if self.stop_condition:
                     try:
-                        if str(parse_and_eval(self.stop_condition)) == "1":
+                        if parse_and_eval(self.stop_condition, int):
                             break
                     except Exception:
                         pass
