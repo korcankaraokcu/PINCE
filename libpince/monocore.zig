@@ -57,9 +57,9 @@ pub const State = struct {
 const Runtime = struct { kind: u8, is_pe: bool, pattern: [:0]const u8 };
 
 const runtimes = [_]Runtime{
-    .{ .kind = c.LP_MONO_RUNTIME_MONO, .is_pe = false, .pattern = "libmono(sgen|bdwgc)?-2\\.0\\.so" },
+    .{ .kind = c.LP_MONO_RUNTIME_MONO, .is_pe = false, .pattern = "libmono(sgen|bdwgc)?-2\\.0\\.so|^libmono\\.so" },
     .{ .kind = c.LP_MONO_RUNTIME_MONO, .is_pe = false, .pattern = "^mono-sgen$|^mono-boehm$|^mono$" },
-    .{ .kind = c.LP_MONO_RUNTIME_MONO, .is_pe = true, .pattern = "mono-2\\.0-bdwgc\\.dll" },
+    .{ .kind = c.LP_MONO_RUNTIME_MONO, .is_pe = true, .pattern = "mono-2\\.0-bdwgc\\.dll|^mono\\.dll$" },
     .{ .kind = c.LP_MONO_RUNTIME_IL2CPP, .is_pe = false, .pattern = "GameAssembly\\.so" },
     .{ .kind = c.LP_MONO_RUNTIME_IL2CPP, .is_pe = true, .pattern = "GameAssembly\\.dll" },
 };

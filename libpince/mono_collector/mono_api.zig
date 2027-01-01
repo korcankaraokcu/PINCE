@@ -95,6 +95,7 @@ const MonoApi = struct {
     object_unbox: ?FnP_P,
     compile_method: FnP_P,
     method_get_generic_container: ?FnP_P,
+    method_is_generic: ?FnTypeType,
     class_vtable: FnVtable,
     vtable_get_static_field_data: FnStaticData,
     class_value_size: ?FnValueSize,
@@ -107,7 +108,8 @@ pub fn load(allocator: std.mem.Allocator) !?rt.Backend {
     // Bind the runtime module using the resolver.
     // ELF -> dlopen/dlsym, PE -> export parsing.
     const substr = if (common.is_windows) "mono-2.0-bdwgc.dll" else "libmono";
-    const mod = resolver.open(allocator, "mono_get_root_domain", substr) orelse return null;
+    const mod = resolver.open(allocator, "mono_get_root_domain", substr) orelse
+        resolver.open(allocator, "mono_get_root_domain", "mono.dll") orelse return null;
 
     const api = try allocator.create(MonoApi);
     api.* = .{
@@ -145,11 +147,12 @@ pub fn load(allocator: std.mem.Allocator) !?rt.Backend {
         .object_unbox = opt(FnP_P, mod, "mono_object_unbox"),
         .compile_method = try req(FnP_P, mod, "mono_compile_method"),
         .method_get_generic_container = opt(FnP_P, mod, "mono_method_get_generic_container"),
+        .method_is_generic = opt(FnTypeType, mod, "unity_mono_method_is_generic"),
         .class_vtable = try req(FnVtable, mod, "mono_class_vtable"),
         .vtable_get_static_field_data = try req(FnStaticData, mod, "mono_vtable_get_static_field_data"),
         .class_value_size = opt(FnValueSize, mod, "mono_class_value_size"),
         .class_from_type = opt(FnP_P, mod, "mono_class_from_mono_type"),
-        .free = opt(FnFree, mod, "mono_free"),
+        .free = opt(FnFree, mod, "mono_free") orelse opt(FnFree, mod, "g_free"),
         .runtime_invoke = opt(FnInvoke, mod, "mono_runtime_invoke"),
     };
 
@@ -308,8 +311,8 @@ fn monoMethods(ctx: *anyopaque, klass_u: u64, e: *Encoder) !void {
 
 // Mono aborts the whole process if it has to compile a generic method like T Same<T>(T).
 fn isGeneric(m: *MonoApi, meth: ?*anyopaque) bool {
-    const container = m.method_get_generic_container orelse return false;
-    return container(meth) != null;
+    if (m.method_get_generic_container) |container| return container(meth) != null;
+    return if (m.method_is_generic) |is_generic| is_generic(meth) != 0 else false;
 }
 
 fn monoCompile(ctx: *anyopaque, method_u: u64, e: *Encoder) !void {
@@ -433,6 +436,12 @@ fn monoSignature(ctx: *anyopaque, method_u: u64, e: *Encoder) !void {
     }
 }
 
+// Unity 5's Mono changes xmm6 and xmm7 on Windows but our caller needs them, so this function has to save and restore them.
+noinline fn callInvoke(invoke: FnInvoke, meth: ?*anyopaque, obj: ?*anyopaque, argv: ?[*]?*anyopaque, exc: *?*anyopaque) ?*anyopaque {
+    defer asm volatile ("" ::: .{ .xmm6 = true, .xmm7 = true });
+    return invoke(meth, obj, argv, exc);
+}
+
 fn monoInvoke(ctx: *anyopaque, method_u: u64, obj_u: u64, args: []const rt.Arg, e: *Encoder) !void {
     const m = self(ctx);
     const invoke = m.runtime_invoke orelse return error.Unsupported;
@@ -466,7 +475,7 @@ fn monoInvoke(ctx: *anyopaque, method_u: u64, obj_u: u64, args: []const rt.Arg, 
     const argv_ptr: ?[*]?*anyopaque = if (args.len == 0) null else &argv;
 
     var exc: ?*anyopaque = null;
-    const ret = invoke(meth, obj, argv_ptr, &exc);
+    const ret = callInvoke(invoke, meth, obj, argv_ptr, &exc);
 
     try e.mapHeader(2);
     try e.str("result");
