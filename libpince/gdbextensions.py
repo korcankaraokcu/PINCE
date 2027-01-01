@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 from __future__ import annotations
 
-import gdb, logging, re, struct, sys
+import gdb, logging, os, re, struct, sys
 from collections import namedtuple
 from typing import Any, BinaryIO
 
@@ -139,6 +139,13 @@ def receive_from_pince() -> Any:
 def send_to_pince(contents_send: Any) -> None:
     with open(PINCE_IPC_PATH + "/to_PINCE", "wb") as send_file_handle:
         send_file_handle.write(pack(contents_send))
+
+
+def write_track_info(file_name: str, info: dict) -> None:
+    path = f"{PINCE_IPC_PATH}/{file_name}"
+    with open(path + ".new", "wb") as track_handle:
+        track_handle.write(pack(info))
+    os.replace(path + ".new", path)  # PINCE reads this file at any time, so it should never be empty or half written.
 
 
 # GDB 18+ needs the console interpreter to return readable text instead of escaped GDB/MI records, older versions return nothing with it.
@@ -497,8 +504,7 @@ class GetTrackWatchpointInfo(gdb.Command):
         except Exception:
             disas_info = ""
         watchpoint_dict[current_pc_int] = [count, previous_pc_address, register_info, float_info, disas_info]
-        with open(f"{PINCE_IPC_PATH}/{breakpoints}_track_watchpoint.txt", "wb") as track_watchpoint_handle:
-            track_watchpoint_handle.write(pack(watchpoint_dict))
+        write_track_info(f"{breakpoints}_track_watchpoint.txt", watchpoint_dict)
 
 
 class GetTrackBreakpointInfo(gdb.Command):
@@ -521,8 +527,7 @@ class GetTrackBreakpointInfo(gdb.Command):
                 address = None
             if address:
                 expression_info_dict[address] = expression_info_dict.get(address, 0) + 1
-        with open(f"{PINCE_IPC_PATH}/{breakpoint_number}_track_breakpoint.txt", "wb") as track_breakpoint_handle:
-            track_breakpoint_handle.write(pack(register_expression_dict))
+        write_track_info(f"{breakpoint_number}_track_breakpoint.txt", register_expression_dict)
 
 
 class PhaseOut(gdb.Command):
