@@ -32,7 +32,6 @@ PINCE_IS_WOW64 = int(gdb.parse_and_eval("$PINCE_IS_WOW64"))
 GENERAL_32 = ["eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "eip"]
 GENERAL_64 = ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "rip", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
 SEGMENT = ["cs", "ss", "ds", "es", "fs", "gs"]
-TRACE_STATUS_TRACING = "2"
 
 HEX_NUMBER = re.compile(r"0x[0-9a-fA-F]+")
 DECIMAL_NUMBER = re.compile(r"-?\d+")
@@ -548,15 +547,6 @@ class PhaseIn(gdb.Command):
         gdb.execute("echo Successfully attached back to the target pid: " + str(pid))
 
 
-class TraceInstructions(gdb.Command):
-    def __init__(self) -> None:
-        super(TraceInstructions, self).__init__("pince-trace-instructions", gdb.COMMAND_USER)
-
-    def invoke(self, argument: str, from_tty: bool) -> None:
-        with open(PINCE_IPC_PATH + "/_trace_status.txt", "w") as trace_file:
-            trace_file.write(TRACE_STATUS_TRACING)
-
-
 class ExamineExpressions(gdb.Command):
     def __init__(self) -> None:
         super(ExamineExpressions, self).__init__("pince-examine-expressions", gdb.COMMAND_USER)
@@ -698,6 +688,5 @@ GetTrackWatchpointInfo()
 GetTrackBreakpointInfo()
 PhaseOut()
 PhaseIn()
-TraceInstructions()
 ExamineExpressions()
 SearchFunctions()

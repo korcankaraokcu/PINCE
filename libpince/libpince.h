@@ -285,7 +285,6 @@ typedef enum {
 	LP_PATH_GDB_COMMAND = 23,
 	LP_PATH_FROM_PINCE = 24,
 	LP_PATH_TO_PINCE = 25,
-	LP_PATH_TRACE_STATUS = 26,
 
 	// Per process, needs param
 	LP_PATH_TRACK_WATCHPOINT = 40, // param is the watchpoint numbers, for example "1,2"
@@ -877,15 +876,36 @@ LP_API lp_status lp_track_breakpoint_data(lp_session* session, uint32_t number, 
 LP_API lp_status lp_track_expression_values(const lp_list* list, size_t index, lp_list** out_list);
 LP_API lp_status lp_track_value_at(const lp_list* list, size_t index, lp_track_value* out);
 
-// GDB scripts also use these numbers through a file, so don't forget to change them there too.
 typedef enum {
 	LP_TRACE_IDLE = 1,
 	LP_TRACE_TRACING = 2,
 	LP_TRACE_FINISHED = 3,
 } lp_trace_status;
 
-LP_API lp_status lp_trace_status_get(uint32_t pid, int* out_status);
-LP_API lp_status lp_trace_status_set(uint32_t pid, int status);
+typedef struct {
+	uint32_t struct_size;
+	int trace_status; // lp_trace_status
+	uint64_t current_trace_count;
+	uint8_t cancel; // Set this to 1 to end the trace
+} lp_trace_state;
+
+typedef enum {
+	LP_TRACE_STEP_INSTRUCTION = 0,
+	LP_TRACE_STEP_REGISTERS = 1, // name and value of every register, all of them separated by null bytes
+} lp_trace_step_field;
+
+// Sets the breakpoint that starts a trace, use lp_trace afterwards.
+// There can be only one trace at a time.
+// condition is a GDB expression, pass an empty string if you don't need one.
+LP_API lp_status lp_trace_breakpoint(lp_session* session, const char* address_expression, const char* condition,
+    uint32_t* out_number);
+
+// Waits for the breakpoint and then steps until it reaches max_count or stop_condition isn't 0.
+// This blocks until it's done, so call it from another thread.
+// If the process is gone, you still get the steps so far.
+// state is yours, lp_trace only sets the count and LP_TRACE_TRACING.
+LP_API lp_status lp_trace(lp_session* session, uint32_t number, uint64_t max_count, const char* stop_condition,
+    bool step_over, bool stay_stopped, uint32_t register_sets, lp_trace_state* state, lp_list** out_steps);
 
 // Flags for lp_send_command.
 #define LP_COMMAND_CONTROL (1u << 0) // command is a control key such as "c" for ctrl+c, the output is empty

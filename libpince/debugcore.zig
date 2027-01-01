@@ -71,6 +71,8 @@ pub const Session = struct {
     interrupt_ignored: std.atomic.Value(bool) = .init(false),
     other_stop: std.atomic.Value(bool) = .init(false),
     driving: std.atomic.Value(bool) = .init(false),
+    trace_hit: std.atomic.Value(u32) = .init(0),
+    detaches: std.atomic.Value(u32) = .init(0),
     output_mode: std.atomic.Value(u8) = .init(async_output | command_output | command_info),
     events: Events = .{},
     edit_lock: std.Io.Mutex = .init,
@@ -124,6 +126,7 @@ pub const Session = struct {
     fn detach(self: *Session) void {
         self.ready.store(false, .seq_cst);
         const old = self.inferior_pid.swap(-1, .seq_cst);
+        _ = self.detaches.fetchAdd(1, .acq_rel);
         if (old != -1) {
             self.identified.store(false, .release);
             self.pid.store(0, .release);
@@ -277,6 +280,10 @@ pub const Session = struct {
 
     inline fn proceed(self: *Session, running: bool) void {
         if (running) _ = lp_continue(@ptrCast(self));
+    }
+
+    inline fn tracing(self: *Session, detaches: u32, state: *const c.lp_trace_state) bool {
+        return self.detaches.load(.acquire) == detaches and @atomicLoad(u8, &state.cancel, .acquire) == 0;
     }
 
     fn onHit(self: *Session, number: u32) u8 {
@@ -1125,6 +1132,7 @@ export fn lp_session_start_engine(handle: ?*c.lp_session) c_int {
         session.chains.clearRetainingCapacity();
     }
     session.tracking.store(false, .release);
+    session.trace_hit.store(0, .release);
     var storage: [Dir.max_path_bytes]u8 = undefined;
     const path = session.engine_path orelse (utils.pathText(c.LP_PATH_DEFAULT_GDB, 0, null, &storage) catch return c.LP_INTERNAL_ERROR);
     return session.backend.vtable.start(session.backend.context, path);
@@ -1937,6 +1945,58 @@ export fn lp_track_value_at(list: ?*const c.lp_list, index: usize, out: ?*c.lp_t
     return lists.copyAt(TrackValue, list, index, out, "count");
 }
 
+export fn lp_trace_breakpoint(handle: ?*c.lp_session, address_expression: ?[*:0]const u8, condition: ?[*:0]const u8, out_number: ?*u32) c_int {
+    const session: *Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
+    const text = std.mem.span(address_expression orelse return c.LP_INVALID_ARGUMENT);
+    const running = session.pause();
+    defer session.proceed(running);
+    var number: u32 = 0;
+    var status = session.breakAt(text, c.LP_BREAKPOINT_HARDWARE, c.LP_ON_HIT_TRACE, &number);
+    if (status != c.LP_OK) return status;
+    status = lp_modify_breakpoint(handle, number, c.LP_BREAKPOINT_SET_CONDITION, condition, 0);
+    if (status == c.LP_OK) status = session.backend.vtable.traceBreakpoint(session.backend.context, number);
+    if (status != c.LP_OK) _ = lp_delete_breakpoint(handle, number) else if (out_number) |out| out.* = number;
+    return status;
+}
+
+export fn lp_trace(handle: ?*c.lp_session, number: u32, max_count: u64, stop_condition: ?[*:0]const u8, step_over: bool, stay_stopped: bool, register_sets: u32, state: ?*c.lp_trace_state, out_steps: ?*?*c.lp_list) c_int {
+    const session: *Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
+    const condition = std.mem.span(stop_condition orelse return c.LP_INVALID_ARGUMENT);
+    const progress = state orelse return c.LP_INVALID_ARGUMENT;
+    if (!abi.reaches(@as(*const c.lp_trace_state, progress), "cancel") or out_steps == null) return c.LP_INVALID_ARGUMENT;
+    if (register_sets & ~@as(u32, c.LP_REGISTER_SET_GENERAL | c.LP_REGISTER_SET_FLOAT) != 0) return c.LP_INVALID_ARGUMENT;
+    const detaches = session.detaches.load(.acquire);
+    if (session.inferior_pid.load(.acquire) == -1 or session.onHit(number) != c.LP_ON_HIT_TRACE) return c.LP_NOT_ATTACHED;
+    var steps: lists.Builder(void) = .init(2);
+    defer steps.deinit();
+    while (session.trace_hit.load(.acquire) != number and session.tracing(detaches, progress)) utils.io.sleep(.fromMilliseconds(10), .awake) catch {};
+    if (session.detaches.load(.acquire) == detaches) _ = lp_delete_breakpoint(handle, number);
+    var status: c_int = c.LP_OK;
+    if (session.trace_hit.load(.acquire) == number and session.detaches.load(.acquire) == detaches) {
+        @atomicStore(c_int, &progress.trace_status, c.LP_TRACE_TRACING, .release);
+        lp_set_driving_inferior(handle, true);
+        defer lp_set_driving_inferior(handle, false);
+        while (steps.records.items.len < max_count and session.tracing(detaches, progress)) {
+            status = session.backend.vtable.traceStep(session.backend.context, register_sets, &steps);
+            if (status != c.LP_OK) break;
+            @atomicStore(u64, &progress.current_trace_count, steps.records.items.len, .release);
+            if (condition.len != 0) {
+                var value: []const u8 = "";
+                defer gpa.free(value);
+                const evaluated = session.backend.vtable.evaluate(session.backend.context, condition, c.LP_EVALUATE_INTEGER, &value);
+                if (evaluated == c.LP_OK and value.len != 0 and !std.mem.eql(u8, value, "0")) break;
+            }
+            status = session.act(if (step_over) .step_over else .step);
+            if (status != c.LP_OK) break;
+            while (session.inferior_status.load(.acquire) == c.LP_INFERIOR_RUNNING and session.tracing(detaches, progress)) utils.io.sleep(.fromMicroseconds(10), .awake) catch {};
+        }
+        if (session.detaches.load(.acquire) == detaches and status != c.LP_OK) log(c.LP_LOG_WARNING, "tracer_loop", "GDB refused to step, stopping trace", .{});
+        if (session.detaches.load(.acquire) == detaches and !lp_wait_for_stop(handle, 500)) _ = lp_interrupt(handle, c.LP_STOP_DEBUG);
+        if (session.detaches.load(.acquire) == detaches and !stay_stopped) _ = lp_continue(handle);
+    }
+    return handOut(&steps, if (status == c.LP_OUT_OF_MEMORY) status else c.LP_OK, out_steps.?);
+}
+
 export fn lp_send_command(handle: ?*c.lp_session, command: ?[*:0]const u8, flags: u32, out_list: ?*?*c.lp_list) c_int {
     const session: *Session = @ptrCast(@alignCast(handle orelse return c.LP_INVALID_ARGUMENT));
     if (flags & ~@as(u32, c.LP_COMMAND_CONTROL | c.LP_COMMAND_CLI_OUTPUT) != 0) return c.LP_INVALID_ARGUMENT;
@@ -2394,6 +2454,8 @@ const DebugBackend = struct {
         trackBreakpoint: *const fn (context: *anyopaque, number: u32, expressions: []const u8) c_int,
         watchpointHits: *const fn (context: *anyopaque, numbers: []const u32, builder: *lists.Builder(TrackHit)) c_int,
         breakpointValues: *const fn (context: *anyopaque, number: u32, builder: *lists.Builder(TrackExpression)) c_int,
+        traceBreakpoint: *const fn (context: *anyopaque, number: u32) c_int,
+        traceStep: *const fn (context: *anyopaque, sets: u32, steps: *lists.Builder(void)) c_int,
         evacuate: *const fn (context: *anyopaque, low: u64, high: u64) c_int,
         protect: *const fn (context: *anyopaque, page: u64, length: u128, prot: u32) c_int,
         allocate: *const fn (context: *anyopaque, size: u64, address: *u64) c_int,
@@ -2899,6 +2961,8 @@ const Gdb = struct {
         .trackBreakpoint = trackBreakpoint,
         .watchpointHits = watchpointHits,
         .breakpointValues = breakpointValues,
+        .traceBreakpoint = traceBreakpoint,
+        .traceStep = traceStep,
         .evacuate = evacuate,
         .protect = protect,
         .allocate = allocate,
@@ -3843,6 +3907,34 @@ const Gdb = struct {
         var status: c_int = c.LP_OK;
         self.run(&status, "commands {d}\npince-get-track-breakpoint-info {s}{d}\nc&\nend", .{ number, spelled.items, number });
         return status;
+    }
+
+    // GDB only names one breakpoint if more than one is hit at the same time, but it runs the commands of each one.
+    fn traceBreakpoint(context: *anyopaque, number: u32) c_int {
+        const self: *Gdb = @ptrCast(@alignCast(context));
+        var status: c_int = c.LP_OK;
+        self.run(&status, "commands {d}\necho pince-trace-hit {d}\\n\nend", .{ number, number });
+        return status;
+    }
+
+    fn traceStep(context: *anyopaque, sets: u32, steps: *lists.Builder(void)) c_int {
+        const self: *Gdb = @ptrCast(@alignCast(context));
+        var status: c_int = c.LP_OK;
+        const reply = self.ask(&status, c.LP_COMMAND_CLI_OUTPUT, null, "x/i $pc", .{});
+        defer gpa.free(reply);
+        if (status != c.LP_OK) return status;
+        // If the instruction can't be read, the reason is in the second line and the program might still continue from there.
+        var lines = std.mem.tokenizeScalar(u8, reply, '\n');
+        const first = lines.next() orelse return c.LP_ENGINE_ERROR;
+        const line = std.mem.cutPrefix(u8, first, "=> ") orelse lines.next() orelse first;
+        var samples: lists.Builder(Sample) = .init(2);
+        defer samples.deinit();
+        status = registers(context, sets, &samples);
+        if (status != c.LP_OK) return status;
+        const pairs = std.mem.join(gpa, "\x00", samples.texts.items) catch return c.LP_OUT_OF_MEMORY;
+        defer gpa.free(pairs);
+        steps.add({}, &.{ line, pairs }) catch return c.LP_OUT_OF_MEMORY;
+        return c.LP_OK;
     }
 
     fn watchpointHits(context: *anyopaque, numbers: []const u32, builder: *lists.Builder(TrackHit)) c_int {
@@ -4934,6 +5026,7 @@ const Gdb = struct {
 
     fn checkStatus(self: *Gdb, text: []const u8) void {
         const session = self.owner();
+        if (std.mem.cut(u8, text, "~\"pince-trace-hit ")) |parts| session.trace_hit.store(std.fmt.parseInt(u32, std.mem.sliceTo(parts[1], '\\'), 10) catch 0, .release);
         const regex = patterns.builtin(.gdb_state_observe) orelse return;
         var match: patterns.Match = .{};
         defer match.deinit();

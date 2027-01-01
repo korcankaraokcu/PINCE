@@ -40,7 +40,6 @@ from ctypes import POINTER, byref, c_bool, c_char_p, c_double, c_int, c_int64, c
 from dataclasses import dataclass
 from enum import IntEnum
 from threading import Condition, Thread
-from time import sleep
 from typing import Any, Callable, Generator, Literal
 
 from pygdbmi import gdbmiparser
@@ -1401,30 +1400,6 @@ def load_file(file_path: str, load_method: str = "json") -> Any:
         return
 
 
-def get_trace_status_file(pid: int | str) -> str:
-    """Get the path of trace status file for given pid
-
-    Args:
-        pid (int,str): PID of the process
-
-    Returns:
-        str: Path of trace status file
-    """
-    return get_ipc_path(pid) + "/_trace_status.txt"
-
-
-def change_trace_status(pid: int | str, trace_status: int) -> None:
-    """Change trace status for given pid
-
-    Args:
-        pid (int,str): PID of the process
-        trace_status (int): New trace status, can be a member of typedefs.TRACE_STATUS
-    """
-    trace_status_file = get_trace_status_file(pid)
-    with open(trace_status_file, "w") as trace_file:
-        trace_file.write(str(trace_status))
-
-
 def get_from_pince_file(pid: int | str) -> str:
     """Get the path of IPC file sent to custom gdb commands from PINCE for given pid
 
@@ -2094,6 +2069,10 @@ class _TrackValue(_Struct):
     _fields_ = [("struct_size", c_uint32), ("count", c_uint64)]
 
 
+class _TraceState(_Struct):
+    _fields_ = [("struct_size", c_uint32), ("trace_status", c_int), ("current_trace_count", c_uint64), ("cancel", c_bool)]
+
+
 class _DissectStatus(_Struct):
     _fields_ = [
         ("struct_size", c_uint32),
@@ -2543,6 +2522,8 @@ _signatures = {
     "lp_track_breakpoint_data": (c_int, c_void_p, c_uint32, POINTER(c_void_p)),
     "lp_track_expression_values": (c_int, c_void_p, c_size_t, POINTER(c_void_p)),
     "lp_track_value_at": (c_int, c_void_p, c_size_t, POINTER(_TrackValue)),
+    "lp_trace_breakpoint": (c_int, c_void_p, c_char_p, c_char_p, POINTER(c_uint32)),
+    "lp_trace": (c_int, c_void_p, c_uint32, _Clamped, c_char_p, c_bool, c_bool, c_uint32, POINTER(_TraceState), POINTER(c_void_p)),
     "lp_register_snapshot": (c_int, c_void_p, c_uint32, POINTER(c_void_p)),
     "lp_examine_expressions": (c_int, c_void_p, POINTER(c_char_p), c_size_t, POINTER(c_void_p)),
     "lp_evaluate": (c_int, c_void_p, c_char_p, c_int, POINTER(c_void_p)),
@@ -4071,10 +4052,13 @@ def get_track_breakpoint_info(breakpoint_number: int) -> dict | str:
         return info
 
 
-class Tracer:
+class Tracer(_TraceState):
+    __hash__ = object.__hash__  # ctypes structures can't be hashed
+
     def __init__(self) -> None:
         """Use set_breakpoint after init and if it succeeds, use tracer_loop within a thread
         There can be only one trace session at a time. Don't create new trace sessions before finishing the last one"""
+        super().__init__()
         self.bp_num = -1
         self.max_trace_count = 1000
         self.stop_condition = ""
@@ -4085,9 +4069,7 @@ class Tracer:
         self.current_trace_count = 0
         self.trace_data = ([], None)
         self.cancel = False
-        utils.change_trace_status(debugcore.currentpid, self.trace_status)
 
-    @execute_with_temporary_interruption
     def set_breakpoint(
         self,
         expression: str,
@@ -4119,11 +4101,9 @@ class Tracer:
         if max_trace_count < 1:
             logger.error("max_trace_count must be greater than or equal to 1")
             return
-        breakpoint = add_breakpoint(expression, on_hit=typedefs.BREAKPOINT_ON_HIT.TRACE)
-        if not breakpoint:
-            return
-        if not modify_breakpoint(breakpoint, typedefs.BREAKPOINT_MODIFY.CONDITION, condition=trigger_condition or ""):
-            delete_breakpoint(breakpoint)
+        number = c_uint32()
+        status = _lib.lp_trace_breakpoint(_session, _encode(expression), _encode(trigger_condition or ""), byref(number))
+        if _check(status, _Status.INVALID_EXPRESSION, _Status.BREAKPOINT_EXISTS, _Status.ENGINE_ERROR) != _Status.OK:
             return
         (
             self.bp_num,
@@ -4132,29 +4112,14 @@ class Tracer:
             self.step_mode,
             self.stop_after_trace,
             self.collect_registers,
-        ) = (breakpoint, max_trace_count, stop_condition, step_mode, stop_after_trace, collect_registers)
-        send_command(f"commands {breakpoint}\npince-trace-instructions\nend")
-        return breakpoint
+        ) = (number.value, max_trace_count, stop_condition, step_mode, stop_after_trace, collect_registers)
+        return number.value
 
     def tracer_loop(self) -> None:
         """The main tracer loop, call within a thread"""
-        self.current_trace_count = 0
-        pid = debugcore.currentpid
-        trace_status_file = utils.get_trace_status_file(pid)
-        # A detach deletes the file, that way we also notice it if the same process gets attached again right away.
-        lost = lambda: debugcore.currentpid != pid or not os.path.exists(trace_status_file)
-        while not (self._is_triggered(trace_status_file) or self.cancel or lost()):
-            sleep(0.1)
-        try:
-            if not lost():
-                delete_breakpoint(self.bp_num)
-        except Exception as error:
-            logger.warning(f"Couldn't delete the breakpoint of the trace: {error}")
-        if lost() or not self._is_triggered(trace_status_file):
-            self.trace_status = typedefs.TRACE_STATUS.FINISHED
-            return
-        debugcore.driving_inferior = True
-        self.trace_status = typedefs.TRACE_STATUS.TRACING
+        step_over = self.step_mode == typedefs.STEP_MODE.STEP_OVER
+        register_sets = _REGISTER_SET_GENERAL | _REGISTER_SET_FLOAT if self.collect_registers else 0
+        options = self.max_trace_count, _encode(self.stop_condition or ""), step_over, self.stop_after_trace, register_sets
 
         # The reason we don't use a tree class is to make the tree json-compatible
         # tree format-->[node1, node2, node3, ...]
@@ -4166,71 +4131,30 @@ class Tracer:
 
         # Root always be an empty node, it's up to you to use or delete it
         tree.append([("", None), None, []])
-        try:  # In case process exits during the trace session
-            for x in range(self.max_trace_count):
-                if self.cancel or lost():
-                    break
-                output_lines = send_command("x/i $pc", cli_output=True).splitlines()
-                if not output_lines:
-                    logger.warning("empty GDB output, stopping trace")
-                    break
-                line_parts = output_lines[0].split(maxsplit=1)
-                if len(line_parts) < 2:
-                    logger.warning("unexpected GDB output format, stopping trace")
-                    break
-                line_info = line_parts[1]
-                collect_dict = OrderedDict()
-                if self.collect_registers:
-                    collect_dict.update(read_registers())
-                    collect_dict.update(read_float_registers())
-                current_index += 1
-                tree.append([(line_info, collect_dict), current_root_index, []])
-                tree[current_root_index][2].append(current_index)  # Add a child
-                self.current_trace_count = x + 1
-                if regexes.trace_instructions_ret.search(line_info):
-                    if tree[current_root_index][1] is None:  # If no parents exist
-                        current_index += 1
-                        tree.append([("", None), None, [current_root_index]])
-                        tree[current_root_index][1] = current_index  # Set new parent
-                        current_root_index = current_index  # current_node=current_node.parent
-                        root_index = current_root_index  # set new root
-                    else:
-                        current_root_index = tree[current_root_index][1]  # current_node=current_node.parent
-                elif self.step_mode == typedefs.STEP_MODE.SINGLE_STEP:
-                    if regexes.trace_instructions_call.search(line_info):
+        try:
+            with _List() as steps:
+                _check(_lib.lp_trace(_session, self.bp_num, *options, byref(self), byref(steps.handle)), _Status.NOT_ATTACHED)
+                for index in range(len(steps)):
+                    line_info, registers = steps.text(index, 0), steps.text(index, 1).split("\0")
+                    collect_dict = OrderedDict((name, value or None) for name, value in zip(registers[::2], registers[1::2]))
+                    current_index += 1
+                    tree.append([(line_info, collect_dict), current_root_index, []])
+                    tree[current_root_index][2].append(current_index)  # Add a child
+                    if regexes.trace_instructions_ret.search(line_info):
+                        if tree[current_root_index][1] is None:  # If no parents exist
+                            current_index += 1
+                            tree.append([("", None), None, [current_root_index]])
+                            tree[current_root_index][1] = current_index  # Set new parent
+                            current_root_index = current_index  # current_node=current_node.parent
+                            root_index = current_root_index  # set new root
+                        else:
+                            current_root_index = tree[current_root_index][1]  # current_node=current_node.parent
+                    elif self.step_mode == typedefs.STEP_MODE.SINGLE_STEP and regexes.trace_instructions_call.search(line_info):
                         current_root_index = current_index
-                if self.stop_condition:
-                    try:
-                        if parse_and_eval(self.stop_condition, int):
-                            break
-                    except Exception:
-                        pass
-                step = _lib.lp_step_over if self.step_mode == typedefs.STEP_MODE.STEP_OVER else _lib.lp_step_instruction
-                if _check(step(_session), _Status.ENGINE_ERROR) != _Status.OK:
-                    logger.warning("GDB refused to step, stopping trace")
-                    break
-                while debugcore.inferior_status == typedefs.INFERIOR_STATUS.RUNNING and not (self.cancel or lost()):
-                    wait_for_stop(0.1)
-        except Exception:
-            traceback.print_exc()
-        self.trace_data = (tree, root_index)
-        try:
-            if not (lost() or wait_for_stop(0.5)):
-                interrupt_inferior()
-            if not (lost() or self.stop_after_trace):
-                continue_inferior()
-        except Exception as error:
-            logger.warning(f"Couldn't continue after the trace: {error}")
-        debugcore.driving_inferior = False
-        self.trace_status = typedefs.TRACE_STATUS.FINISHED
-
-    def _is_triggered(self, trace_status_file: str) -> bool:
-        try:
-            with open(trace_status_file, "r") as trace_file:
-                self.trace_status = int(trace_file.read())
-        except (ValueError, FileNotFoundError):
-            pass
-        return self.trace_status != typedefs.TRACE_STATUS.IDLE
+            if self.trace_status == typedefs.TRACE_STATUS.TRACING:
+                self.trace_data = (tree, root_index)
+        finally:
+            self.trace_status = typedefs.TRACE_STATUS.FINISHED
 
     def cancel_trace(self) -> None:
         """Prematurely ends the trace session, trace data will still be collected"""

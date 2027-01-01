@@ -198,7 +198,6 @@ pub fn pathText(kind: c_int, pid: i64, param: ?[]const u8, storage: []u8) Error!
         c.LP_PATH_GDB_COMMAND => std.mem.print(storage, "{s}{d}/gdb_command.txt", .{ ipc_root, pid }),
         c.LP_PATH_FROM_PINCE => std.mem.print(storage, "{s}{d}/from_PINCE", .{ ipc_root, pid }),
         c.LP_PATH_TO_PINCE => std.mem.print(storage, "{s}{d}/to_PINCE", .{ ipc_root, pid }),
-        c.LP_PATH_TRACE_STATUS => std.mem.print(storage, "{s}{d}/_trace_status.txt", .{ ipc_root, pid }),
 
         c.LP_PATH_TRACK_WATCHPOINT => std.mem.print(storage, "{s}{d}/{s}_track_watchpoint.txt", .{ ipc_root, pid, param orelse return error.InvalidArgument }),
         c.LP_PATH_TRACK_BREAKPOINT => std.mem.print(storage, "{s}{d}/{s}_track_breakpoint.txt", .{ ipc_root, pid, param orelse return error.InvalidArgument }),
@@ -968,29 +967,4 @@ fn openDisassembler(arch: ?*const c.lp_arch) Error!cs.csh {
     if (cs.cs_open(cs.CS_ARCH_X86, mode, &handle) != cs.CS_ERR_OK) return error.DisassembleFailed;
     _ = cs.cs_option(handle, cs.CS_OPT_SKIPDATA, cs.CS_OPT_ON);
     return handle;
-}
-
-export fn lp_trace_status_get(pid: u32, out_status: ?*c_int) c_int {
-    const out = out_status orelse return c.LP_INVALID_ARGUMENT;
-    var storage: [Dir.max_path_bytes]u8 = undefined;
-    const path = pathText(c.LP_PATH_TRACE_STATUS, pid, null, &storage) catch |err| return abi.status(err);
-
-    var content: [32]u8 = undefined;
-    const text = Dir.cwd().readFile(io, path, &content) catch return c.LP_IO_FAILED;
-    out.* = std.fmt.parseInt(c_int, std.mem.trim(u8, text, " \t\r\n"), 10) catch return c.LP_PARSE_FAILED;
-    return c.LP_OK;
-}
-
-export fn lp_trace_status_set(pid: u32, status: c_int) c_int {
-    switch (status) {
-        c.LP_TRACE_IDLE, c.LP_TRACE_TRACING, c.LP_TRACE_FINISHED => {},
-        else => return c.LP_INVALID_ARGUMENT,
-    }
-    var storage: [Dir.max_path_bytes]u8 = undefined;
-    const path = pathText(c.LP_PATH_TRACE_STATUS, pid, null, &storage) catch |err| return abi.status(err);
-
-    var digits: [16]u8 = undefined;
-    const text = std.mem.print(&digits, "{d}", .{status}) catch unreachable;
-    Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch return c.LP_IO_FAILED;
-    return c.LP_OK;
 }
